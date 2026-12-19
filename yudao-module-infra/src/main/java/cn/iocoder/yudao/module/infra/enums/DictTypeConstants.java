@@ -19,4 +19,9 @@ public interface DictTypeConstants {
 
     String OPERATE_TYPE = "infra_operate_type"; // 操作类型
 
+    String SOFTWARE_NAME = "software_name"; // 软件名称
+    String SOFTWARE_PLATFORM = "software_platform"; // 软件平台
+    String SOFTWARE_BIT = "software_bit"; // 软件位版本
+    String SOFTWARE_TYPE = "software_type"; // 软件类别
+
 }

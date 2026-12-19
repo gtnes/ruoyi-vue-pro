@@ -80,4 +80,8 @@ public interface ErrorCodeConstants {
     ErrorCode DEMO03_GRADE_NOT_EXISTS = new ErrorCode(1_001_201_009, "学生班级不存在");
     ErrorCode DEMO03_GRADE_EXISTS = new ErrorCode(1_001_201_010, "学生班级已存在");
 
+    // ========== 软件管理 1-001-202-000 ==========
+    ErrorCode SOFTWARE_MANAGE_NOT_EXISTS = new ErrorCode(1_001_202_000, "软件管理不存在");
+    ErrorCode SOFTWARE_RECORD_NOT_EXISTS = new ErrorCode(1_001_202_001, "软件使用记录不存在");
+
 }
