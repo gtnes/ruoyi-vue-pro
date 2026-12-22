@@ -61,3 +61,12 @@ WHERE p.`component` IN ('ai/model/apiKey/index.vue', 'ai/model/chatRole/index.vu
 DELETE FROM `system_menu`
 WHERE `component` IN ('ai/model/apiKey/index.vue', 'ai/model/chatRole/index.vue', 'iot/plugin/index')
   AND `deleted` = 0;
+
+-- 3) 移除上面的「插件管理」后，其父目录（path=operations，component 为空）会变成空目录，
+--    官方路由会对空目录报「未找到菜单...的视图组件」。仅当该目录已无有效子菜单时删除它。
+DELETE m FROM `system_menu` m
+LEFT JOIN (SELECT DISTINCT `parent_id` FROM `system_menu` WHERE `deleted` = 0) c ON c.`parent_id` = m.`id`
+WHERE m.`path` = 'operations'
+  AND (m.`component` = '' OR m.`component` IS NULL)
+  AND m.`deleted` = 0
+  AND c.`parent_id` IS NULL;
