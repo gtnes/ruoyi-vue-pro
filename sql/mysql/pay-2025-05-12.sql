@@ -208,6 +208,7 @@ CREATE TABLE `pay_order`  (
   `app_id` bigint NOT NULL COMMENT '应用编号',
   `channel_id` bigint NULL DEFAULT NULL COMMENT '渠道编号',
   `channel_code` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '渠道编码',
+  # 自用SQL******** 补齐 user_id、user_type（官方脚本缺失，当前代码 DO 含此二字段）
   `user_id` bigint NULL DEFAULT NULL COMMENT '用户编号',
   `user_type` tinyint NULL DEFAULT NULL COMMENT '用户类型',
   `merchant_order_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '商户订单编号',
@@ -290,6 +291,7 @@ CREATE TABLE `pay_refund`  (
   `channel_code` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '渠道编码',
   `order_id` bigint NOT NULL COMMENT '支付订单编号 pay_order 表id',
   `order_no` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '支付订单 no',
+  # 自用SQL******** 补齐 user_id、user_type（官方脚本缺失，当前代码 DO 含此二字段）
   `user_id` bigint NULL DEFAULT NULL COMMENT '用户编号',
   `user_type` tinyint NULL DEFAULT NULL COMMENT '用户类型',
   `merchant_order_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '商户订单编号（商户系统生成）',
@@ -332,6 +334,7 @@ CREATE TABLE `pay_transfer`  (
   `app_id` bigint NOT NULL COMMENT '应用编号',
   `channel_id` bigint NOT NULL COMMENT '转账渠道编号',
   `channel_code` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '转账渠道编码',
+  # 自用SQL******** 补齐 user_id、user_type（官方脚本缺失，当前代码 DO 含此二字段）
   `user_id` bigint NULL DEFAULT NULL COMMENT '用户编号',
   `user_type` tinyint NULL DEFAULT NULL COMMENT '用户类型',
   `merchant_transfer_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '商户转账单编号',
