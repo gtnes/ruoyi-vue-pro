@@ -16,6 +16,7 @@ public class PayProperties {
     private static final String REFUND_NO_PREFIX = "R";
 
     private static final String WALLET_PAY_APP_KEY_DEFAULT = "wallet";
+    private static final String VIP_PAY_APP_KEY_DEFAULT = "PaySoftware";
 
     /**
      * 支付回调地址
@@ -65,5 +66,13 @@ public class PayProperties {
      */
     @NotEmpty(message = "钱包支付应用 AppKey 不能为空")
     private String walletPayAppKey = WALLET_PAY_APP_KEY_DEFAULT;
+
+    /**
+     * 会员支付应用 AppKey
+     *
+     * 对应 [支付管理 -> 应用信息] 中新建的正式应用标识，不要使用 demo
+     */
+    @NotEmpty(message = "会员支付应用 AppKey 不能为空")
+    private String vipPayAppKey = VIP_PAY_APP_KEY_DEFAULT;
 
 }
