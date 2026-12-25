@@ -268,9 +268,13 @@ yudao:
   security:
     mock-enable: true
   pay:
-    order-notify-url: https://yutou.mynatapp.cc/admin-api/pay/notify/order # 支付渠道的【支付】回调地址
-    refund-notify-url: https://yutou.mynatapp.cc/admin-api/pay/notify/refund # 支付渠道的【退款】回调地址
-    transfer-notify-url: https://yutou.mynatapp.cc/admin-api/pay/notify/transfer # 支付渠道的【转账】回调地址
+    # 支付渠道回调地址：随统一下单/退款请求传给微信，由【微信服务器】回调，必须是微信能访问到的公网地址
+    # 说明：本地开发收不到该回调属正常现象（本地无公网 IP），支付/退款状态由客户端轮询主动查单、
+    #       以及管理后台"支付订单/退款订单/会员订单"的【同步】按钮兜底，不影响功能测试
+    # 前提：服务器需部署含 /pay/vip/* 会员接口的最新代码，且域名已反代到 48080 端口
+    order-notify-url: https://softwaremanage.service.easy01.cn/admin-api/pay/notify/order # 支付渠道的【支付】回调地址
+    refund-notify-url: https://softwaremanage.service.easy01.cn/admin-api/pay/notify/refund # 支付渠道的【退款】回调地址
+    transfer-notify-url: https://softwaremanage.service.easy01.cn/admin-api/pay/notify/transfer # 支付渠道的【转账】回调地址
   access-log: # 访问日志的配置项
     enable: false
   demo: false # 关闭演示模式
