@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.pay.gtnes.service.vip;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.pay.api.notify.dto.PayOrderNotifyReqDTO;
+import cn.iocoder.yudao.module.pay.api.notify.dto.PayRefundNotifyReqDTO;
 import cn.iocoder.yudao.module.pay.gtnes.controller.admin.vip.vo.GtnesVipVO;
 import cn.iocoder.yudao.module.pay.gtnes.dal.dataobject.vip.GtnesVipPackageDO;
 
@@ -38,14 +39,23 @@ public interface GtnesVipService {
     /** 管理后台查询 PC 软件会员列表 */
     List<GtnesVipVO.MemberRespVO> getAdminMembers(@Valid GtnesVipVO.MemberPageReqVO reqVO);
 
-    /** 管理后台手动补次 / 重置 PC 软件会员已用次数 */
-    void adjustMemberQuota(@Valid GtnesVipVO.MemberQuotaAdjustReq reqVO);
+    /**
+     * 管理后台会员管理：修改总次数/已用次数/备注
+     * 原 adjustMemberQuota（补次/重置）已合并至此，实现类中保留注释可恢复
+     */
+    void manageMember(@Valid GtnesVipVO.MemberManageReq reqVO);
 
     /** 管理后台分页查询某设备的 PC 软件会员订单记录 */
     PageResult<GtnesVipVO.OrderRecordRespVO> getAdminOrderRecords(@Valid GtnesVipVO.OrderRecordPageReqVO reqVO);
 
     /** 管理后台统计某设备的已支付订单数与已支付总金额 */
     GtnesVipVO.OrderRecordStatisticsRespVO getAdminOrderRecordStatistics(@NotBlank(message = "设备指纹不能为空") String deviceFingerprint);
+
+    /** 管理后台发起 PC 软件会员订单全额退款（权益不自动回收，需人工调整到期时间） */
+    void refundAdminOrder(@Valid GtnesVipVO.OrderRefundReq reqVO, String userIp);
+
+    /** 退款结果回调：校验并将订单置为已退款（幂等） */
+    Boolean handleRefundNotify(@Valid PayRefundNotifyReqDTO reqDTO);
 
     /** 创建会员订单并返回扫码支付内容 */
     GtnesVipVO.OrderCreateResp createOrder(@Valid GtnesVipVO.OrderCreateReq reqVO, String userIp);

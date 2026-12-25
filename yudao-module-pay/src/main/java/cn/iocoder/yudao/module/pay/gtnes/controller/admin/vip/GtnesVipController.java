@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.common.util.servlet.ServletUtils;
 import cn.iocoder.yudao.module.pay.api.notify.dto.PayOrderNotifyReqDTO;
+import cn.iocoder.yudao.module.pay.api.notify.dto.PayRefundNotifyReqDTO;
 import cn.iocoder.yudao.module.pay.gtnes.controller.admin.vip.vo.GtnesVipVO;
 import cn.iocoder.yudao.module.pay.gtnes.dal.dataobject.vip.GtnesVipPackageDO;
 import cn.iocoder.yudao.module.pay.gtnes.service.vip.GtnesVipService;
@@ -120,11 +121,22 @@ public class GtnesVipController {
         return success(vipService.getAdminMembers(reqVO));
     }
 
-    @PostMapping("/admin/member/quota-adjust")
-    @Operation(summary = "手动补次或重置 PC 软件会员已用次数（管理后台）")
+    /**
+     * 【已停用 2026-12-25】补次/重置端点，已合并为 /admin/member/manage（实现类与 Controller 均保留注释可恢复）
+     */
+    // @PostMapping("/admin/member/quota-adjust")
+    // @Operation(summary = "手动补次或重置 PC 软件会员已用次数（管理后台）")
+    // @PreAuthorize("@ss.hasPermission('pay:vip-member:update')")
+    // public CommonResult<Boolean> adjustMemberQuota(@Valid @RequestBody GtnesVipVO.MemberQuotaAdjustReq reqVO) {
+    //     vipService.adjustMemberQuota(reqVO);
+    //     return success(true);
+    // }
+
+    @PostMapping("/admin/member/manage")
+    @Operation(summary = "管理 PC 软件会员：修改总次数/已用次数/备注（管理后台）")
     @PreAuthorize("@ss.hasPermission('pay:vip-member:update')")
-    public CommonResult<Boolean> adjustMemberQuota(@Valid @RequestBody GtnesVipVO.MemberQuotaAdjustReq reqVO) {
-        vipService.adjustMemberQuota(reqVO);
+    public CommonResult<Boolean> manageMember(@Valid @RequestBody GtnesVipVO.MemberManageReq reqVO) {
+        vipService.manageMember(reqVO);
         return success(true);
     }
 
@@ -141,6 +153,22 @@ public class GtnesVipController {
     public CommonResult<GtnesVipVO.OrderRecordStatisticsRespVO> getAdminOrderRecordStatistics(
             @RequestParam("deviceFingerprint") @NotBlank(message = "设备指纹不能为空") String deviceFingerprint) {
         return success(vipService.getAdminOrderRecordStatistics(deviceFingerprint));
+    }
+
+    @PostMapping("/admin/order/refund")
+    @Operation(summary = "发起 PC 软件会员订单全额退款（管理后台，权益需人工调整）")
+    @PreAuthorize("@ss.hasPermission('pay:vip-order:refund')")
+    public CommonResult<Boolean> refundAdminOrder(@Valid @RequestBody GtnesVipVO.OrderRefundReq reqVO,
+                                                  HttpServletRequest request) {
+        vipService.refundAdminOrder(reqVO, ServletUtils.getClientIP(request));
+        return success(true);
+    }
+
+    @PostMapping("/refund-notify")
+    @Operation(summary = "会员订单退款结果回调（由 pay_app.refund-notify-url 调用）")
+    @PermitAll
+    public CommonResult<Boolean> refundNotify(@Valid @RequestBody PayRefundNotifyReqDTO reqDTO) {
+        return success(vipService.handleRefundNotify(reqDTO));
     }
 
 }

@@ -27,7 +27,7 @@ public class GtnesVipMemberDO extends TenantBaseDO {
     @TableId
     private Long id;
 
-    /** 设备指纹（唯一） */
+    /** 设备指纹（与软件名称联合唯一） */
     private String deviceFingerprint;
 
     /** 软件名称 */
@@ -50,6 +50,9 @@ public class GtnesVipMemberDO extends TenantBaseDO {
 
     /** 次数版本号；后台手动补次/重置时 +1，客户端据此以云端为准覆盖本地计数 */
     private Integer quotaVersion;
+
+    /** 备注（管理后台维护，仅后台可见） */
+    private String remark;
 
     /** 会员到期时间 */
     private LocalDateTime expireTime;

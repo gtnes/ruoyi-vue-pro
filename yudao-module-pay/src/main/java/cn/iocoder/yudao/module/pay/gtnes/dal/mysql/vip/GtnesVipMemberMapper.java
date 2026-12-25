@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.pay.gtnes.dal.mysql.vip;
 
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.pay.gtnes.dal.dataobject.vip.GtnesVipMemberDO;
@@ -13,9 +14,14 @@ import java.util.List;
 @Mapper
 public interface GtnesVipMemberMapper extends BaseMapperX<GtnesVipMemberDO> {
 
-    default GtnesVipMemberDO selectByDeviceFingerprint(String deviceFingerprint) {
+    /**
+     * 按设备指纹 + 软件名称查询会员记录。
+     * 会员身份 = 设备指纹 + 软件名称：同一设备不同软件各自独立开通会员，互不影响。
+     */
+    default GtnesVipMemberDO selectByFingerprintAndApp(String deviceFingerprint, String appName) {
         return selectOne(new LambdaQueryWrapperX<GtnesVipMemberDO>()
-                .eq(GtnesVipMemberDO::getDeviceFingerprint, deviceFingerprint));
+                .eq(GtnesVipMemberDO::getDeviceFingerprint, deviceFingerprint)
+                .eq(GtnesVipMemberDO::getAppName, StrUtil.blankToDefault(appName, "")));
     }
 
     /**
@@ -24,10 +30,11 @@ public interface GtnesVipMemberMapper extends BaseMapperX<GtnesVipMemberDO> {
      *
      * @return 影响行数：1=扣减成功，0=次数已用尽或已过期/不存在
      */
-    default int consumeQuota(String deviceFingerprint, LocalDateTime now) {
+    default int consumeQuota(String deviceFingerprint, String appName, LocalDateTime now) {
         return update(null, new LambdaUpdateWrapper<GtnesVipMemberDO>()
                 .setIncrBy(GtnesVipMemberDO::getUsedQuota, 1)
                 .eq(GtnesVipMemberDO::getDeviceFingerprint, deviceFingerprint)
+                .eq(GtnesVipMemberDO::getAppName, StrUtil.blankToDefault(appName, ""))
                 .gt(GtnesVipMemberDO::getExpireTime, now)
                 .and(w -> w.isNull(GtnesVipMemberDO::getTotalQuota)
                         .or().lt(GtnesVipMemberDO::getTotalQuota, 0)
@@ -40,10 +47,11 @@ public interface GtnesVipMemberMapper extends BaseMapperX<GtnesVipMemberDO> {
      *
      * @return 影响行数
      */
-    default int syncUsedQuota(String deviceFingerprint, int usedQuota) {
+    default int syncUsedQuota(String deviceFingerprint, String appName, int usedQuota) {
         return update(null, new LambdaUpdateWrapper<GtnesVipMemberDO>()
                 .setSql("used_quota = GREATEST(IFNULL(used_quota, 0), " + usedQuota + ")")
-                .eq(GtnesVipMemberDO::getDeviceFingerprint, deviceFingerprint));
+                .eq(GtnesVipMemberDO::getDeviceFingerprint, deviceFingerprint)
+                .eq(GtnesVipMemberDO::getAppName, StrUtil.blankToDefault(appName, "")));
     }
 
     /** 管理后台查询会员列表（按设备指纹/套餐名/软件名模糊筛选，最近更新在前） */

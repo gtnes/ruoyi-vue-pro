@@ -186,6 +186,8 @@ public class GtnesVipVO {
         @Schema(description = "设备指纹", requiredMode = Schema.RequiredMode.REQUIRED)
         @NotEmpty(message = "设备指纹不能为空")
         private String deviceFingerprint;
+        @Schema(description = "软件名称（会员身份为 设备指纹 + 软件名称）")
+        private String appName;
         @Schema(description = "本地累计已用次数", requiredMode = Schema.RequiredMode.REQUIRED)
         @NotNull(message = "本地累计已用次数不能为空")
         @Min(value = 0, message = "本地累计已用次数不能为负数")
@@ -232,6 +234,8 @@ public class GtnesVipVO {
         private Integer remainingQuota;
         @Schema(description = "次数版本号")
         private Integer quotaVersion;
+        @Schema(description = "备注（管理后台维护）")
+        private String remark;
         @Schema(description = "会员到期时间")
         private LocalDateTime expireTime;
         @Schema(description = "是否有效会员（未过期且次数未用尽）")
@@ -254,6 +258,22 @@ public class GtnesVipVO {
         @Schema(description = "补次数量（mode=add 时必填，须大于 0）")
         @Min(value = 1, message = "补次数量须大于 0")
         private Integer addCount;
+    }
+
+    @Schema(description = "管理后台会员管理请求（总次数/已用次数/备注，未传字段不修改）")
+    @Data
+    public static class MemberManageReq {
+        @Schema(description = "会员编号", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotNull(message = "会员编号不能为空")
+        private Long id;
+        @Schema(description = "总次数；-1 表示不限次数")
+        @Min(value = -1, message = "总次数须大于等于 -1")
+        private Integer totalQuota;
+        @Schema(description = "已用次数")
+        @Min(value = 0, message = "已用次数不能为负数")
+        private Integer usedQuota;
+        @Schema(description = "备注（仅管理后台可见）")
+        private String remark;
     }
 
     @Schema(description = "管理后台 PC 软件会员订单记录分页查询请求（按设备）")
@@ -296,12 +316,29 @@ public class GtnesVipVO {
         private Integer status;
         @Schema(description = "支付单编号")
         private Long payOrderId;
+        @Schema(description = "支付退款单编号；非空表示已发起退款")
+        private Long refundOrderId;
+        @Schema(description = "退款金额，单位：分")
+        private Integer refundPrice;
+        @Schema(description = "退款成功时间")
+        private LocalDateTime refundTime;
         @Schema(description = "支付成功时间")
         private LocalDateTime payTime;
         @Schema(description = "订单过期时间")
         private LocalDateTime expireTime;
         @Schema(description = "下单时间")
         private LocalDateTime createTime;
+    }
+
+    @Schema(description = "管理后台发起 PC 软件会员订单退款请求")
+    @Data
+    public static class OrderRefundReq {
+        @Schema(description = "会员订单编号", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotNull(message = "会员订单编号不能为空")
+        private Long id;
+        @Schema(description = "退款原因，为空默认「管理后台会员订单退款」")
+        @Size(max = 128, message = "退款原因不能超过 128 个字符")
+        private String reason;
     }
 
 }

@@ -57,6 +57,15 @@ public class GtnesVipOrderDO extends TenantBaseDO {
     /** 支付单编号，对应 PayOrderDO.id */
     private Long payOrderId;
 
+    /** 支付退款单编号，对应 PayRefundDO.id；非空表示已发起退款 */
+    private Long refundOrderId;
+
+    /** 退款金额，单位：分 */
+    private Integer refundPrice;
+
+    /** 退款成功时间 */
+    private LocalDateTime refundTime;
+
     /** 支付渠道编码，如 wx_native */
     private String payChannel;
 

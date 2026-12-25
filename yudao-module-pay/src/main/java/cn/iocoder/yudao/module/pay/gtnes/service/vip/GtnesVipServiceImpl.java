@@ -10,6 +10,11 @@ import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.pay.api.notify.dto.PayOrderNotifyReqDTO;
 import cn.iocoder.yudao.module.pay.api.order.PayOrderApi;
 import cn.iocoder.yudao.module.pay.api.order.dto.PayOrderCreateReqDTO;
+import cn.iocoder.yudao.module.pay.api.notify.dto.PayRefundNotifyReqDTO;
+import cn.iocoder.yudao.module.pay.api.refund.PayRefundApi;
+import cn.iocoder.yudao.module.pay.api.refund.dto.PayRefundCreateReqDTO;
+import cn.iocoder.yudao.module.pay.api.refund.dto.PayRefundRespDTO;
+import cn.iocoder.yudao.module.pay.enums.refund.PayRefundStatusEnum;
 import cn.iocoder.yudao.module.pay.controller.admin.order.vo.PayOrderSubmitReqVO;
 import cn.iocoder.yudao.module.pay.controller.admin.order.vo.PayOrderSubmitRespVO;
 import cn.iocoder.yudao.module.pay.dal.dataobject.order.PayOrderDO;
@@ -36,6 +41,7 @@ import java.util.List;
 import java.util.Objects;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString;
 
 /**
  * PC 软件会员通用功能 Service 实现
@@ -75,6 +81,8 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     private GtnesSoftwareRecordMapper gtnesSoftwareRecordMapper;
     @Resource
     private PayOrderApi payOrderApi;
+    @Resource
+    private PayRefundApi payRefundApi;
     @Resource
     private PayOrderService payOrderService;
     @Resource
@@ -123,7 +131,8 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         GtnesVipVO.StatusResp resp = new GtnesVipVO.StatusResp();
         resp.setIsMember(false);
         resp.setRemainingQuota(0);
-        GtnesVipMemberDO member = memberMapper.selectByDeviceFingerprint(reqVO.getDeviceFingerprint());
+        GtnesVipMemberDO member = memberMapper.selectByFingerprintAndApp(
+                reqVO.getDeviceFingerprint(), reqVO.getAppName());
         if (member == null) {
             return resp;
         }
@@ -145,7 +154,8 @@ public class GtnesVipServiceImpl implements GtnesVipService {
 
     @Override
     public GtnesVipVO.StatusResp syncQuota(GtnesVipVO.QuotaSyncReq reqVO) {
-        GtnesVipMemberDO member = memberMapper.selectByDeviceFingerprint(reqVO.getDeviceFingerprint());
+        GtnesVipMemberDO member = memberMapper.selectByFingerprintAndApp(
+                reqVO.getDeviceFingerprint(), reqVO.getAppName());
         if (member == null) {
             throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_NOT_FOUND);
         }
@@ -154,9 +164,11 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         int clientVersion = reqVO.getQuotaVersion() == null ? 0 : reqVO.getQuotaVersion();
         if (clientVersion >= cloudVersion) {
             // 幂等上报：只增不减，避免离线多次上报或乱序上报导致统计偏差
-            memberMapper.syncUsedQuota(reqVO.getDeviceFingerprint(), reqVO.getUsedQuota());
+            memberMapper.syncUsedQuota(reqVO.getDeviceFingerprint(), reqVO.getAppName(), reqVO.getUsedQuota());
         }
-        return getStatus(new GtnesVipVO.StatusReq().setDeviceFingerprint(reqVO.getDeviceFingerprint()));
+        return getStatus(new GtnesVipVO.StatusReq()
+                .setDeviceFingerprint(reqVO.getDeviceFingerprint())
+                .setAppName(reqVO.getAppName()));
     }
 
     @Override
@@ -196,25 +208,61 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         return result;
     }
 
+    /**
+     * 【已停用 2026-12-25】补次/重置二合一入口，已被 {@link #manageMember(MemberManageReq)} 替代
+     * （原"补次"= 管理弹窗中直接修改总次数；"重置"= 已用次数改回 0）。
+     * 恢复方式：还原下方方法体，并将 Controller 的 /admin/member/manage 端点换回 /admin/member/quota-adjust
+     */
+    // @Override
+    // public void adjustMemberQuota(GtnesVipVO.MemberQuotaAdjustReq reqVO) {
+    //     GtnesVipMemberDO member = memberMapper.selectById(reqVO.getId());
+    //     if (member == null) {
+    //         throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_NOT_FOUND);
+    //     }
+    //     if ("add".equals(reqVO.getMode())) {
+    //         if (reqVO.getAddCount() == null || reqVO.getAddCount() < 1) {
+    //             throw exception(GtnesVipErrorCodeConstants.VIP_QUOTA_ADJUST_PARAM_INVALID);
+    //         }
+    //         // 不限次数(-1)的会员无需补次；有限次数则 total_quota +N 且版本号 +1
+    //         if (member.getTotalQuota() == null || member.getTotalQuota() >= 0) {
+    //             memberMapper.addTotalQuota(reqVO.getId(), reqVO.getAddCount());
+    //         }
+    //     } else if ("reset".equals(reqVO.getMode())) {
+    //         memberMapper.resetUsedQuota(reqVO.getId());
+    //     } else {
+    //         throw exception(GtnesVipErrorCodeConstants.VIP_QUOTA_ADJUST_PARAM_INVALID);
+    //     }
+    // }
+
     @Override
-    public void adjustMemberQuota(GtnesVipVO.MemberQuotaAdjustReq reqVO) {
+    public void manageMember(GtnesVipVO.MemberManageReq reqVO) {
         GtnesVipMemberDO member = memberMapper.selectById(reqVO.getId());
         if (member == null) {
             throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_NOT_FOUND);
         }
-        if ("add".equals(reqVO.getMode())) {
-            if (reqVO.getAddCount() == null || reqVO.getAddCount() < 1) {
-                throw exception(GtnesVipErrorCodeConstants.VIP_QUOTA_ADJUST_PARAM_INVALID);
-            }
-            // 不限次数(-1)的会员无需补次；有限次数则 total_quota +N 且版本号 +1
-            if (member.getTotalQuota() == null || member.getTotalQuota() >= 0) {
-                memberMapper.addTotalQuota(reqVO.getId(), reqVO.getAddCount());
-            }
-        } else if ("reset".equals(reqVO.getMode())) {
-            memberMapper.resetUsedQuota(reqVO.getId());
-        } else {
-            throw exception(GtnesVipErrorCodeConstants.VIP_QUOTA_ADJUST_PARAM_INVALID);
+        // 仅更新传入的字段；总次数/已用次数发生变化时递增版本号，客户端下次同步以云端为准覆盖本地计数
+        GtnesVipMemberDO update = new GtnesVipMemberDO();
+        update.setId(member.getId());
+        boolean quotaChanged = false;
+        if (reqVO.getTotalQuota() != null) {
+            update.setTotalQuota(reqVO.getTotalQuota());
+            quotaChanged = !Objects.equals(member.getTotalQuota(), reqVO.getTotalQuota());
         }
+        if (reqVO.getUsedQuota() != null) {
+            update.setUsedQuota(reqVO.getUsedQuota());
+            quotaChanged = quotaChanged || !Objects.equals(member.getUsedQuota(), reqVO.getUsedQuota());
+        }
+        if (reqVO.getRemark() != null) {
+            update.setRemark(reqVO.getRemark());
+        }
+        if (quotaChanged) {
+            update.setQuotaVersion((member.getQuotaVersion() == null ? 0 : member.getQuotaVersion()) + 1);
+        }
+        memberMapper.updateById(update);
+        log.info("[manageMember][会员({}) 设备({}) 软件({}) 总次数({}->{}) 已用次数({}->{}) 备注({})]",
+                member.getId(), member.getDeviceFingerprint(), member.getAppName(),
+                member.getTotalQuota(), update.getTotalQuota(),
+                member.getUsedQuota(), update.getUsedQuota(), update.getRemark());
     }
 
     @Override
@@ -226,6 +274,79 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     @Override
     public GtnesVipVO.OrderRecordStatisticsRespVO getAdminOrderRecordStatistics(String deviceFingerprint) {
         return orderMapper.selectOrderRecordStatistics(deviceFingerprint);
+    }
+
+    /** 退款原因默认值 */
+    private static final String DEFAULT_REFUND_REASON = "管理后台会员订单退款";
+
+    @Override
+    public void refundAdminOrder(GtnesVipVO.OrderRefundReq reqVO, String userIp) {
+        // 1. 校验订单可退款：存在、已支付、未发起过退款
+        GtnesVipOrderDO order = orderMapper.selectById(reqVO.getId());
+        if (order == null) {
+            throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_NOT_FOUND);
+        }
+        if (!PayOrderStatusEnum.isSuccess(order.getStatus())) {
+            throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_REFUND_FAIL_NOT_SUCCESS);
+        }
+        if (order.getRefundOrderId() != null) {
+            throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_REFUND_FAIL_REFUNDED);
+        }
+        // 2. 创建全额退款单（会员订单无登录用户，不携带 userId/userType）
+        String reason = StrUtil.blankToDefault(reqVO.getReason(), DEFAULT_REFUND_REASON);
+        Long payRefundId = payRefundApi.createRefund(new PayRefundCreateReqDTO()
+                .setAppKey(payProperties.getVipPayAppKey())
+                .setUserIp(userIp)
+                .setMerchantOrderId(order.getMerchantOrderId())
+                .setMerchantRefundId(order.getId() + "-refund")
+                .setReason(reason)
+                .setPrice(order.getPrice()));
+        // 3. 记录退款单到会员订单（退款成功后由 /pay/vip/refund-notify 回调更新状态）
+        orderMapper.updateById(new GtnesVipOrderDO().setId(order.getId())
+                .setRefundOrderId(payRefundId)
+                .setRefundPrice(order.getPrice()));
+        log.info("[refundAdminOrder][会员订单({}) 发起退款，退款单({})，金额({}分)]",
+                order.getId(), payRefundId, order.getPrice());
+    }
+
+    @Override
+    public Boolean handleRefundNotify(PayRefundNotifyReqDTO reqDTO) {
+        // 1. 校验会员订单存在，且退款单归属本订单
+        // 注意：匹配键用 merchantRefundId（会员订单 id + "-refund"，确定性生成），不用 refundOrderId——
+        // 渠道提交退款失败时（如商户余额不足）refundAdminOrder 会抛异常导致 refundOrderId 未写回，
+        // 后续重试发起、以及渠道结果通知都无法用 refundOrderId 匹配，曾导致"退款单编号不匹配"死循环
+        GtnesVipOrderDO order = orderMapper.selectByMerchantOrderId(reqDTO.getMerchantOrderId());
+        if (order == null) {
+            throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_NOT_FOUND);
+        }
+        if (!Objects.equals(reqDTO.getMerchantRefundId(), order.getId() + "-refund")) {
+            log.error("[handleRefundNotify][order({}) 退款单不匹配({})，请进行处理！订单数据是：{}]",
+                    order.getId(), reqDTO.getPayRefundId(), toJsonString(order));
+            throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_REFUND_FAIL_REFUND_ORDER_ID_ERROR);
+        }
+        // 2. 查询退款单：仅退款成功时写回订单；失败/结果未知的通知直接确认返回，避免通知任务反复重试
+        PayRefundRespDTO refund = payRefundApi.getRefund(reqDTO.getPayRefundId());
+        if (refund == null) {
+            throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_REFUND_FAIL_REFUND_NOT_FOUND);
+        }
+        if (!PayRefundStatusEnum.isSuccess(refund.getStatus())) {
+            log.info("[handleRefundNotify][order({}) 退款单({}) 状态({}) 非退款成功，无需写回，直接确认]",
+                    order.getId(), reqDTO.getPayRefundId(), refund.getStatus());
+            return true;
+        }
+        // 3. 幂等更新订单状态为已退款（仅当仍为已支付时更新），并补全退款单编号/金额（覆盖"发起时渠道失败未写回"的场景）
+        int updated = orderMapper.update(new GtnesVipOrderDO()
+                        .setStatus(PayOrderStatusEnum.REFUND.getStatus())
+                        .setRefundOrderId(reqDTO.getPayRefundId())
+                        .setRefundPrice(order.getPrice())
+                        .setRefundTime(refund.getSuccessTime()),
+                new LambdaQueryWrapperX<GtnesVipOrderDO>()
+                        .eq(GtnesVipOrderDO::getId, order.getId())
+                        .eq(GtnesVipOrderDO::getStatus, PayOrderStatusEnum.SUCCESS.getStatus()));
+        if (updated == 0) {
+            log.info("[handleRefundNotify][会员订单({}) 已处理过退款回调，幂等返回]", order.getId());
+        }
+        return true;
     }
 
     @Override
@@ -338,7 +459,8 @@ public class GtnesVipServiceImpl implements GtnesVipService {
             vipOrder = orderMapper.selectById(vipOrder.getId());
         }
         GtnesVipVO.StatusResp memberStatus = getStatus(new GtnesVipVO.StatusReq()
-                .setDeviceFingerprint(vipOrder.getDeviceFingerprint()));
+                .setDeviceFingerprint(vipOrder.getDeviceFingerprint())
+                .setAppName(vipOrder.getAppName()));
         GtnesVipVO.OrderStatusResp resp = new GtnesVipVO.OrderStatusResp();
         resp.setMerchantOrderId(merchantOrderId);
         resp.setStatus(vipOrder.getStatus());
@@ -385,7 +507,9 @@ public class GtnesVipServiceImpl implements GtnesVipService {
             return; // 已处理过，幂等返回
         }
         LocalDateTime now = LocalDateTime.now();
-        GtnesVipMemberDO member = memberMapper.selectByDeviceFingerprint(vipOrder.getDeviceFingerprint());
+        // 会员身份 = 设备指纹 + 软件名称：同一设备不同软件各自开通，互不影响；仅同软件再次购买时续期
+        GtnesVipMemberDO member = memberMapper.selectByFingerprintAndApp(
+                vipOrder.getDeviceFingerprint(), vipOrder.getAppName());
         LocalDateTime baseTime = member != null && member.getExpireTime() != null
                 && member.getExpireTime().isAfter(now) ? member.getExpireTime() : now;
         int validDays = vipOrder.getValidDays() == null || vipOrder.getValidDays() < 0
@@ -402,13 +526,15 @@ public class GtnesVipServiceImpl implements GtnesVipService {
                 .payOrderId(payOrder.getId())
                 .build();
         if (member == null) {
+            // 该设备 + 该软件首笔订单：新建独立会员记录
             memberMapper.insert(memberDO);
         } else {
+            // 同设备同软件再次购买：在剩余有效期基础上续期
             memberDO.setId(member.getId());
             memberMapper.updateById(memberDO);
         }
-        log.info("[activateMembership][设备({}) 开通套餐({}) 到期时间({})]",
-                vipOrder.getDeviceFingerprint(), vipOrder.getPackageName(), memberDO.getExpireTime());
+        log.info("[activateMembership][设备({}) 软件({}) 开通套餐({}) 到期时间({})]",
+                vipOrder.getDeviceFingerprint(), vipOrder.getAppName(), vipOrder.getPackageName(), memberDO.getExpireTime());
     }
 
 }
