@@ -48,6 +48,9 @@ public class GtnesVipMemberDO extends TenantBaseDO {
     /** 已用次数 */
     private Integer usedQuota;
 
+    /** 次数版本号；后台手动补次/重置时 +1，客户端据此以云端为准覆盖本地计数 */
+    private Integer quotaVersion;
+
     /** 会员到期时间 */
     private LocalDateTime expireTime;
 

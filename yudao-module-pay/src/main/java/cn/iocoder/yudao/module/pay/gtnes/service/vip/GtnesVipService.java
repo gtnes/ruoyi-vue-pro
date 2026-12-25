@@ -8,24 +8,36 @@ import javax.validation.Valid;
 import java.util.List;
 
 /**
- * 会员通用功能 Service
+ * PC 软件会员通用功能 Service
+ *
+ * 以 deviceFingerprint 识别 PC 桌面软件设备的会员身份；
+ * 管理后台入口：基础设施 -> PC软件管理 -> 会员套餐 / 会员管理。
  */
 public interface GtnesVipService {
 
     /** 查询指定分类下启用的套餐列表 */
     List<GtnesVipPackageDO> getEnabledPackages(String category);
 
-    /** 查询管理后台的全部套餐 */
+    /** 查询管理后台的全部 PC 软件会员套餐 */
     List<GtnesVipPackageDO> getAllPackages();
 
-    /** 新增 / 更新套餐（管理后台） */
+    /** 新增 / 更新 PC 软件会员套餐（管理后台） */
     Long savePackage(@Valid GtnesVipVO.PackageSaveReq reqVO);
 
-    /** 删除套餐（管理后台） */
+    /** 删除 PC 软件会员套餐（管理后台） */
     void deletePackage(Long id);
 
     /** 查询会员状态 */
     GtnesVipVO.StatusResp getStatus(@Valid GtnesVipVO.StatusReq reqVO);
+
+    /** 同步本地累计已用次数（离线扣次后联网上报） */
+    GtnesVipVO.StatusResp syncQuota(@Valid GtnesVipVO.QuotaSyncReq reqVO);
+
+    /** 管理后台查询 PC 软件会员列表 */
+    List<GtnesVipVO.MemberRespVO> getAdminMembers(@Valid GtnesVipVO.MemberPageReqVO reqVO);
+
+    /** 管理后台手动补次 / 重置 PC 软件会员已用次数 */
+    void adjustMemberQuota(@Valid GtnesVipVO.MemberQuotaAdjustReq reqVO);
 
     /** 创建会员订单并返回扫码支付内容 */
     GtnesVipVO.OrderCreateResp createOrder(@Valid GtnesVipVO.OrderCreateReq reqVO, String userIp);

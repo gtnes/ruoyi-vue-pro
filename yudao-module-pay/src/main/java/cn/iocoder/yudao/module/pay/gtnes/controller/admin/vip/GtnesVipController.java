@@ -23,12 +23,13 @@ import java.util.List;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 /**
- * 会员通用功能 Controller
+ * PC 软件会员通用功能 Controller
  *
+ * 管理后台入口：基础设施 -> PC软件管理 -> 会员套餐 / 会员管理。
  * 桌面端接口使用 @PermitAll：无登录态，身份由 deviceFingerprint 识别，
  * 需携带 header tenant-id；支付回调由 pay_app.order_notify_url 触发。
  */
-@Tag(name = "管理后台 - 会员通用功能")
+@Tag(name = "管理后台 - PC 软件会员通用功能")
 @RestController
 @RequestMapping("/pay/vip")
 @Validated
@@ -52,6 +53,13 @@ public class GtnesVipController {
     @PermitAll
     public CommonResult<GtnesVipVO.StatusResp> getStatus(@Valid @RequestBody GtnesVipVO.StatusReq reqVO) {
         return success(vipService.getStatus(reqVO));
+    }
+
+    @PostMapping("/quota/sync")
+    @Operation(summary = "同步本地累计已用次数（离线扣次后联网上报）")
+    @PermitAll
+    public CommonResult<GtnesVipVO.StatusResp> syncQuota(@Valid @RequestBody GtnesVipVO.QuotaSyncReq reqVO) {
+        return success(vipService.syncQuota(reqVO));
     }
 
     @PostMapping("/order/create")
@@ -78,27 +86,44 @@ public class GtnesVipController {
         return success(vipService.handlePayNotify(reqDTO));
     }
 
-    // ========== 管理后台套餐维护 ==========
+    // ========== 管理后台：PC 软件会员套餐维护（菜单：PC软件管理 -> 会员套餐） ==========
 
     @GetMapping("/admin/packages")
-    @Operation(summary = "获得全部会员套餐（管理后台）")
+    @Operation(summary = "获得全部 PC 软件会员套餐（管理后台）")
     @PreAuthorize("@ss.hasPermission('pay:vip-package:query')")
     public CommonResult<List<GtnesVipPackageDO>> getAdminPackages() {
         return success(vipService.getAllPackages());
     }
 
     @PostMapping("/admin/package/save")
-    @Operation(summary = "新增或更新会员套餐（管理后台）")
+    @Operation(summary = "新增或更新 PC 软件会员套餐（管理后台）")
     @PreAuthorize("@ss.hasPermission('pay:vip-package:save')")
     public CommonResult<Long> savePackage(@Valid @RequestBody GtnesVipVO.PackageSaveReq reqVO) {
         return success(vipService.savePackage(reqVO));
     }
 
     @DeleteMapping("/admin/package/delete")
-    @Operation(summary = "删除会员套餐（管理后台）")
+    @Operation(summary = "删除 PC 软件会员套餐（管理后台）")
     @PreAuthorize("@ss.hasPermission('pay:vip-package:delete')")
     public CommonResult<Boolean> deletePackage(@RequestParam("id") Long id) {
         vipService.deletePackage(id);
+        return success(true);
+    }
+
+    // ========== 管理后台：PC 软件会员管理（菜单：PC软件管理 -> 会员管理） ==========
+
+    @GetMapping("/admin/members")
+    @Operation(summary = "获得 PC 软件会员列表（管理后台）")
+    @PreAuthorize("@ss.hasPermission('pay:vip-member:query')")
+    public CommonResult<List<GtnesVipVO.MemberRespVO>> getAdminMembers(@Valid GtnesVipVO.MemberPageReqVO reqVO) {
+        return success(vipService.getAdminMembers(reqVO));
+    }
+
+    @PostMapping("/admin/member/quota-adjust")
+    @Operation(summary = "手动补次或重置 PC 软件会员已用次数（管理后台）")
+    @PreAuthorize("@ss.hasPermission('pay:vip-member:update')")
+    public CommonResult<Boolean> adjustMemberQuota(@Valid @RequestBody GtnesVipVO.MemberQuotaAdjustReq reqVO) {
+        vipService.adjustMemberQuota(reqVO);
         return success(true);
     }
 

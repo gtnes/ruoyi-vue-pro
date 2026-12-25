@@ -6,6 +6,8 @@ import lombok.Data;
 import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.NotEmpty;
 import javax.validation.constraints.NotNull;
+import javax.validation.constraints.Size;
+import javax.validation.constraints.Min;
 import java.time.LocalDateTime;
 
 /**
@@ -92,6 +94,8 @@ public class GtnesVipVO {
         private Integer usedQuota;
         @Schema(description = "剩余次数；-1 表示不限次数")
         private Integer remainingQuota;
+        @Schema(description = "次数版本号；大于本地缓存版本时客户端以云端为准覆盖本地计数")
+        private Integer quotaVersion;
     }
 
     @Schema(description = "创建会员订单请求")
@@ -112,6 +116,12 @@ public class GtnesVipVO {
         private String appName;
         @Schema(description = "软件类别")
         private Integer appType;
+        @Schema(description = "商品标题前缀，与套餐名拼接为「前缀-套餐名」，为空默认「会员」")
+        @Size(max = 20, message = "商品标题前缀不能超过 20 个字符")
+        private String subjectPrefix;
+        @Schema(description = "商品描述（可传设备指纹便于统计），为空默认「会员套餐购买」")
+        @Size(max = 128, message = "商品描述不能超过 128 个字符")
+        private String body;
     }
 
     @Schema(description = "创建会员订单响应")
@@ -146,6 +156,103 @@ public class GtnesVipVO {
         private Boolean isMember;
         @Schema(description = "会员到期时间")
         private LocalDateTime expireTime;
+    }
+
+    @Schema(description = "消费一次会员次数请求（处理成功后调用）")
+    @Data
+    public static class QuotaConsumeReq {
+        @Schema(description = "设备指纹", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotEmpty(message = "设备指纹不能为空")
+        private String deviceFingerprint;
+        @Schema(description = "分类（对应客户端标识）")
+        private String category;
+    }
+
+    @Schema(description = "消费一次会员次数响应")
+    @Data
+    public static class QuotaConsumeResp {
+        @Schema(description = "是否扣减成功")
+        private Boolean consumed;
+        @Schema(description = "剩余次数；-1 表示不限次数")
+        private Integer remainingQuota;
+        @Schema(description = "扣减后是否仍为有效会员")
+        private Boolean isMember;
+    }
+
+    @Schema(description = "同步本地累计已用次数请求（离线扣次后联网上报）")
+    @Data
+    public static class QuotaSyncReq {
+        @Schema(description = "设备指纹", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotEmpty(message = "设备指纹不能为空")
+        private String deviceFingerprint;
+        @Schema(description = "本地累计已用次数", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotNull(message = "本地累计已用次数不能为空")
+        @Min(value = 0, message = "本地累计已用次数不能为负数")
+        private Integer usedQuota;
+        @Schema(description = "本地授权的次数版本号；低于云端版本时本次上报忽略，避免覆盖后台调整")
+        private Integer quotaVersion;
+    }
+
+    @Schema(description = "管理后台 PC 软件会员列表查询请求")
+    @Data
+    public static class MemberPageReqVO {
+        @Schema(description = "设备指纹（模糊）")
+        private String deviceFingerprint;
+        @Schema(description = "套餐名称（模糊）")
+        private String packageName;
+        @Schema(description = "软件名称（模糊）")
+        private String appName;
+    }
+
+    @Schema(description = "管理后台 PC 软件会员列表项响应")
+    @Data
+    public static class MemberRespVO {
+        @Schema(description = "会员编号")
+        private Long id;
+        @Schema(description = "设备指纹")
+        private String deviceFingerprint;
+        @Schema(description = "最近上报的 IP 地址（来自软件使用记录）")
+        private String ip;
+        @Schema(description = "软件平台: 1=win, 3=macOS, 5=Linux（来自软件使用记录）")
+        private Integer platform;
+        @Schema(description = "软件名称")
+        private String appName;
+        @Schema(description = "软件类别")
+        private Integer appType;
+        @Schema(description = "套餐编号")
+        private Long packageId;
+        @Schema(description = "套餐名称")
+        private String packageName;
+        @Schema(description = "总次数；-1 表示不限次数")
+        private Integer totalQuota;
+        @Schema(description = "已用次数")
+        private Integer usedQuota;
+        @Schema(description = "剩余次数；-1 表示不限次数")
+        private Integer remainingQuota;
+        @Schema(description = "次数版本号")
+        private Integer quotaVersion;
+        @Schema(description = "会员到期时间")
+        private LocalDateTime expireTime;
+        @Schema(description = "是否有效会员（未过期且次数未用尽）")
+        private Boolean isMember;
+        @Schema(description = "最近一次开通的支付单编号")
+        private Long payOrderId;
+        @Schema(description = "创建时间")
+        private LocalDateTime createTime;
+    }
+
+    @Schema(description = "管理后台手动调整 PC 软件会员次数请求")
+    @Data
+    public static class MemberQuotaAdjustReq {
+        @Schema(description = "会员编号", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotNull(message = "会员编号不能为空")
+        private Long id;
+        @Schema(description = "调整方式：add=补次（总次数+N），reset=重置已用次数为 0", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotBlank(message = "调整方式不能为空")
+        private String mode;
+        @Schema(description = "补次数量（mode=add 时必填，须大于 0）")
+        @Min(value = 1, message = "补次数量须大于 0")
+        private Integer addCount;
     }
 
 }

@@ -15,9 +15,11 @@ import cn.iocoder.yudao.module.pay.dal.dataobject.order.PayOrderDO;
 import cn.iocoder.yudao.module.pay.enums.order.PayOrderStatusEnum;
 import cn.iocoder.yudao.module.pay.framework.pay.config.PayProperties;
 import cn.iocoder.yudao.module.pay.gtnes.controller.admin.vip.vo.GtnesVipVO;
+import cn.iocoder.yudao.module.pay.gtnes.dal.dataobject.softwarerecord.GtnesSoftwareRecordDO;
 import cn.iocoder.yudao.module.pay.gtnes.dal.dataobject.vip.GtnesVipMemberDO;
 import cn.iocoder.yudao.module.pay.gtnes.dal.dataobject.vip.GtnesVipOrderDO;
 import cn.iocoder.yudao.module.pay.gtnes.dal.dataobject.vip.GtnesVipPackageDO;
+import cn.iocoder.yudao.module.pay.gtnes.dal.mysql.softwarerecord.GtnesSoftwareRecordMapper;
 import cn.iocoder.yudao.module.pay.gtnes.dal.mysql.vip.GtnesVipMemberMapper;
 import cn.iocoder.yudao.module.pay.gtnes.dal.mysql.vip.GtnesVipOrderMapper;
 import cn.iocoder.yudao.module.pay.gtnes.dal.mysql.vip.GtnesVipPackageMapper;
@@ -35,11 +37,12 @@ import java.util.Objects;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 
 /**
- * 会员通用功能 Service 实现
+ * PC 软件会员通用功能 Service 实现
  *
  * 桌面端以 deviceFingerprint 识别会员身份，无需登录态；
  * 下单复用 pay 模块的 PayOrderApi.createOrder + PayOrderService.submitOrder，
  * 支付结果通过 pay_app.order_notify_url 回调到 handlePayNotify 开通会员。
+ * 管理后台入口：基础设施 -> PC软件管理 -> 会员套餐 / 会员管理。
  */
 @Service
 @Slf4j
@@ -50,6 +53,10 @@ public class GtnesVipServiceImpl implements GtnesVipService {
 
     /** 套餐默认分类（对应客户端 APP_NAME） */
     private static final String DEFAULT_CATEGORY = "Documentlayout";
+
+    /** 商品标题前缀 / 商品描述默认值（前端未传时使用） */
+    private static final String DEFAULT_SUBJECT_PREFIX = "会员";
+    private static final String DEFAULT_BODY = "会员套餐购买";
 
     /** 支付单 / 会员订单默认有效期（分钟） */
     private static final long ORDER_EXPIRE_MINUTES = 30L;
@@ -63,6 +70,8 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     private GtnesVipOrderMapper orderMapper;
     @Resource
     private GtnesVipMemberMapper memberMapper;
+    @Resource
+    private GtnesSoftwareRecordMapper gtnesSoftwareRecordMapper;
     @Resource
     private PayOrderApi payOrderApi;
     @Resource
@@ -129,7 +138,82 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         resp.setUsedQuota(member.getUsedQuota() == null ? 0 : member.getUsedQuota());
         resp.setRemainingQuota(totalQuota == null || totalQuota < 0 ? -1
                 : Math.max(0, totalQuota - resp.getUsedQuota()));
+        resp.setQuotaVersion(member.getQuotaVersion() == null ? 0 : member.getQuotaVersion());
         return resp;
+    }
+
+    @Override
+    public GtnesVipVO.StatusResp syncQuota(GtnesVipVO.QuotaSyncReq reqVO) {
+        GtnesVipMemberDO member = memberMapper.selectByDeviceFingerprint(reqVO.getDeviceFingerprint());
+        if (member == null) {
+            throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_NOT_FOUND);
+        }
+        // 客户端版本号落后于云端（后台刚做过补次/重置）：忽略本次上报，让客户端以云端为准
+        int cloudVersion = member.getQuotaVersion() == null ? 0 : member.getQuotaVersion();
+        int clientVersion = reqVO.getQuotaVersion() == null ? 0 : reqVO.getQuotaVersion();
+        if (clientVersion >= cloudVersion) {
+            // 幂等上报：只增不减，避免离线多次上报或乱序上报导致统计偏差
+            memberMapper.syncUsedQuota(reqVO.getDeviceFingerprint(), reqVO.getUsedQuota());
+        }
+        return getStatus(new GtnesVipVO.StatusReq().setDeviceFingerprint(reqVO.getDeviceFingerprint()));
+    }
+
+    @Override
+    public List<GtnesVipVO.MemberRespVO> getAdminMembers(GtnesVipVO.MemberPageReqVO reqVO) {
+        List<GtnesVipMemberDO> members = memberMapper.selectMemberList(
+                reqVO.getDeviceFingerprint(), reqVO.getPackageName(), reqVO.getAppName());
+        // 批量查询软件使用记录，补充 IP 与软件平台（表按设备指纹唯一存储）
+        java.util.Set<String> fingerprints = new java.util.HashSet<>();
+        for (GtnesVipMemberDO member : members) {
+            if (StrUtil.isNotBlank(member.getDeviceFingerprint())) {
+                fingerprints.add(member.getDeviceFingerprint());
+            }
+        }
+        java.util.Map<String, GtnesSoftwareRecordDO> recordMap = fingerprints.isEmpty()
+                ? java.util.Collections.emptyMap()
+                : gtnesSoftwareRecordMapper.selectByFingerprints(fingerprints).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                GtnesSoftwareRecordDO::getDeviceFingerprint, r -> r, (a, b) -> a));
+        LocalDateTime now = LocalDateTime.now();
+        List<GtnesVipVO.MemberRespVO> result = new java.util.ArrayList<>(members.size());
+        for (GtnesVipMemberDO member : members) {
+            GtnesVipVO.MemberRespVO vo = BeanUtils.toBean(member, GtnesVipVO.MemberRespVO.class);
+            GtnesSoftwareRecordDO record = recordMap.get(member.getDeviceFingerprint());
+            if (record != null) {
+                vo.setIp(record.getIp());
+                vo.setPlatform(record.getPlatform());
+            }
+            Integer total = member.getTotalQuota();
+            Integer used = member.getUsedQuota() == null ? 0 : member.getUsedQuota();
+            vo.setUsedQuota(used);
+            vo.setRemainingQuota(total == null || total < 0 ? -1 : Math.max(0, total - used));
+            boolean timeValid = member.getExpireTime() != null && member.getExpireTime().isAfter(now);
+            boolean quotaValid = total == null || total < 0 || used < total;
+            vo.setIsMember(timeValid && quotaValid);
+            result.add(vo);
+        }
+        return result;
+    }
+
+    @Override
+    public void adjustMemberQuota(GtnesVipVO.MemberQuotaAdjustReq reqVO) {
+        GtnesVipMemberDO member = memberMapper.selectById(reqVO.getId());
+        if (member == null) {
+            throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_NOT_FOUND);
+        }
+        if ("add".equals(reqVO.getMode())) {
+            if (reqVO.getAddCount() == null || reqVO.getAddCount() < 1) {
+                throw exception(GtnesVipErrorCodeConstants.VIP_QUOTA_ADJUST_PARAM_INVALID);
+            }
+            // 不限次数(-1)的会员无需补次；有限次数则 total_quota +N 且版本号 +1
+            if (member.getTotalQuota() == null || member.getTotalQuota() >= 0) {
+                memberMapper.addTotalQuota(reqVO.getId(), reqVO.getAddCount());
+            }
+        } else if ("reset".equals(reqVO.getMode())) {
+            memberMapper.resetUsedQuota(reqVO.getId());
+        } else {
+            throw exception(GtnesVipErrorCodeConstants.VIP_QUOTA_ADJUST_PARAM_INVALID);
+        }
     }
 
     @Override
@@ -164,6 +248,8 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         orderMapper.insert(vipOrder);
 
         // 3. 创建并提交支付单，获取扫码内容（wx_native 返回 codeUrl）
+        String subjectPrefix = StrUtil.blankToDefault(reqVO.getSubjectPrefix(), DEFAULT_SUBJECT_PREFIX);
+        String body = StrUtil.blankToDefault(reqVO.getBody(), DEFAULT_BODY);
         Long payOrderId;
         PayOrderSubmitRespVO submitResp;
         try {
@@ -172,8 +258,8 @@ public class GtnesVipServiceImpl implements GtnesVipService {
                     .setUserIp(userIp)
                     .setUserType(UserTypeEnum.MEMBER.getValue())
                     .setMerchantOrderId(merchantOrderId)
-                    .setSubject("会员-" + pkg.getName())
-                    .setBody("会员套餐购买")
+                    .setSubject(subjectPrefix + "-" + pkg.getName())
+                    .setBody(body)
                     .setPrice(pkg.getPrice())
                     .setExpireTime(expireTime));
             submitResp = payOrderService.submitOrder(new PayOrderSubmitReqVO()

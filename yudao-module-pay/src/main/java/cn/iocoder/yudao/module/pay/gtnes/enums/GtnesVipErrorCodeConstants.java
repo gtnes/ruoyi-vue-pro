@@ -13,5 +13,6 @@ public interface GtnesVipErrorCodeConstants {
     ErrorCode VIP_ORDER_PAY_PRICE_NOT_MATCH = new ErrorCode(1_007_910_003, "会员订单支付金额不匹配");
     ErrorCode VIP_ORDER_PAY_STATUS_NOT_SUCCESS = new ErrorCode(1_007_910_004, "会员订单支付状态不是成功");
     ErrorCode VIP_ORDER_CREATE_FAIL = new ErrorCode(1_007_910_005, "创建支付单失败，请稍后重试");
+    ErrorCode VIP_QUOTA_ADJUST_PARAM_INVALID = new ErrorCode(1_007_910_006, "次数调整参数不正确");
 
 }
