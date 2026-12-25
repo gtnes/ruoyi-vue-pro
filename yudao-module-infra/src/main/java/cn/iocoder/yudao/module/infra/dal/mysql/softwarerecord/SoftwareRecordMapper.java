@@ -25,6 +25,7 @@ public interface SoftwareRecordMapper extends BaseMapperX<SoftwareRecordDO> {
                 .eqIfPresent(SoftwareRecordDO::getPlatform, reqVO.getPlatform())
                 .eqIfPresent(SoftwareRecordDO::getBit, reqVO.getBit())
                 .eqIfPresent(SoftwareRecordDO::getDeviceFingerprint, reqVO.getDeviceFingerprint())
+                .eqIfPresent(SoftwareRecordDO::getIp, reqVO.getIp())
                 .eqIfPresent(SoftwareRecordDO::getOsRelease, reqVO.getOsRelease())
                 .betweenIfPresent(SoftwareRecordDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(SoftwareRecordDO::getId));
