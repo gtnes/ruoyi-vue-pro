@@ -1,10 +1,12 @@
 package cn.iocoder.yudao.module.pay.gtnes.service.vip;
 
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.pay.api.notify.dto.PayOrderNotifyReqDTO;
 import cn.iocoder.yudao.module.pay.gtnes.controller.admin.vip.vo.GtnesVipVO;
 import cn.iocoder.yudao.module.pay.gtnes.dal.dataobject.vip.GtnesVipPackageDO;
 
 import javax.validation.Valid;
+import javax.validation.constraints.NotBlank;
 import java.util.List;
 
 /**
@@ -38,6 +40,12 @@ public interface GtnesVipService {
 
     /** 管理后台手动补次 / 重置 PC 软件会员已用次数 */
     void adjustMemberQuota(@Valid GtnesVipVO.MemberQuotaAdjustReq reqVO);
+
+    /** 管理后台分页查询某设备的 PC 软件会员订单记录 */
+    PageResult<GtnesVipVO.OrderRecordRespVO> getAdminOrderRecords(@Valid GtnesVipVO.OrderRecordPageReqVO reqVO);
+
+    /** 管理后台统计某设备的已支付订单数与已支付总金额 */
+    GtnesVipVO.OrderRecordStatisticsRespVO getAdminOrderRecordStatistics(@NotBlank(message = "设备指纹不能为空") String deviceFingerprint);
 
     /** 创建会员订单并返回扫码支付内容 */
     GtnesVipVO.OrderCreateResp createOrder(@Valid GtnesVipVO.OrderCreateReq reqVO, String userIp);

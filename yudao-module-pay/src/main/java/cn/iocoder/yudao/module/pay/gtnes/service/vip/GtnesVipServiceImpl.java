@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.pay.gtnes.service.vip;
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.util.RandomUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
@@ -214,6 +215,17 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         } else {
             throw exception(GtnesVipErrorCodeConstants.VIP_QUOTA_ADJUST_PARAM_INVALID);
         }
+    }
+
+    @Override
+    public PageResult<GtnesVipVO.OrderRecordRespVO> getAdminOrderRecords(GtnesVipVO.OrderRecordPageReqVO reqVO) {
+        PageResult<GtnesVipOrderDO> pageResult = orderMapper.selectOrderRecordPage(reqVO);
+        return BeanUtils.toBean(pageResult, GtnesVipVO.OrderRecordRespVO.class);
+    }
+
+    @Override
+    public GtnesVipVO.OrderRecordStatisticsRespVO getAdminOrderRecordStatistics(String deviceFingerprint) {
+        return orderMapper.selectOrderRecordStatistics(deviceFingerprint);
     }
 
     @Override

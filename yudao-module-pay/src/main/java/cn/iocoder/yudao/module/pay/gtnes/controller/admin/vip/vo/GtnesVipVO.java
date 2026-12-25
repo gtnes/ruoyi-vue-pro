@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.pay.gtnes.controller.admin.vip.vo;
 
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -253,6 +254,54 @@ public class GtnesVipVO {
         @Schema(description = "补次数量（mode=add 时必填，须大于 0）")
         @Min(value = 1, message = "补次数量须大于 0")
         private Integer addCount;
+    }
+
+    @Schema(description = "管理后台 PC 软件会员订单记录分页查询请求（按设备）")
+    @Data
+    public static class OrderRecordPageReqVO extends PageParam {
+        @Schema(description = "设备指纹", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotEmpty(message = "设备指纹不能为空")
+        private String deviceFingerprint;
+    }
+
+    @Schema(description = "管理后台 PC 软件会员订单记录统计响应")
+    @Data
+    public static class OrderRecordStatisticsRespVO {
+        @Schema(description = "已支付订单数")
+        private Integer paidOrderCount;
+        @Schema(description = "已支付总金额，单位：分")
+        private Integer paidTotalAmount;
+    }
+
+    @Schema(description = "管理后台 PC 软件会员订单记录分页项响应")
+    @Data
+    public static class OrderRecordRespVO {
+        @Schema(description = "订单编号")
+        private Long id;
+        @Schema(description = "商户订单编号")
+        private String merchantOrderId;
+        @Schema(description = "设备指纹")
+        private String deviceFingerprint;
+        @Schema(description = "软件名称")
+        private String appName;
+        @Schema(description = "软件类别")
+        private Integer appType;
+        @Schema(description = "套餐名称快照")
+        private String packageName;
+        @Schema(description = "支付金额，单位：分")
+        private Integer price;
+        @Schema(description = "支付渠道编码，如 wx_native")
+        private String payChannel;
+        @Schema(description = "订单状态：0=待支付，10=已支付，20=已退款，30=已关闭")
+        private Integer status;
+        @Schema(description = "支付单编号")
+        private Long payOrderId;
+        @Schema(description = "支付成功时间")
+        private LocalDateTime payTime;
+        @Schema(description = "订单过期时间")
+        private LocalDateTime expireTime;
+        @Schema(description = "下单时间")
+        private LocalDateTime createTime;
     }
 
 }

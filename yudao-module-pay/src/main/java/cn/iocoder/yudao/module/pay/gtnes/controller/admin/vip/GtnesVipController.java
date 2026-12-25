@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.pay.gtnes.controller.admin.vip;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.common.util.servlet.ServletUtils;
 import cn.iocoder.yudao.module.pay.api.notify.dto.PayOrderNotifyReqDTO;
@@ -125,6 +126,21 @@ public class GtnesVipController {
     public CommonResult<Boolean> adjustMemberQuota(@Valid @RequestBody GtnesVipVO.MemberQuotaAdjustReq reqVO) {
         vipService.adjustMemberQuota(reqVO);
         return success(true);
+    }
+
+    @GetMapping("/admin/order-records")
+    @Operation(summary = "分页获得某设备的 PC 软件会员订单记录（管理后台）")
+    @PreAuthorize("@ss.hasPermission('pay:vip-order:query')")
+    public CommonResult<PageResult<GtnesVipVO.OrderRecordRespVO>> getAdminOrderRecords(@Valid GtnesVipVO.OrderRecordPageReqVO reqVO) {
+        return success(vipService.getAdminOrderRecords(reqVO));
+    }
+
+    @GetMapping("/admin/order-records/statistics")
+    @Operation(summary = "统计某设备的已支付订单数与已支付总金额（管理后台）")
+    @PreAuthorize("@ss.hasPermission('pay:vip-order:query')")
+    public CommonResult<GtnesVipVO.OrderRecordStatisticsRespVO> getAdminOrderRecordStatistics(
+            @RequestParam("deviceFingerprint") @NotBlank(message = "设备指纹不能为空") String deviceFingerprint) {
+        return success(vipService.getAdminOrderRecordStatistics(deviceFingerprint));
     }
 
 }
