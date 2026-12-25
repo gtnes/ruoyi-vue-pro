@@ -3,6 +3,7 @@
 -- 会员通用功能（套餐 / 会员订单 / 会员权益）迁移脚本
 -- 配套后端：yudao-module-pay/.../gtnes/
 -- 配套前端：管理后台 src/views/infra/gtnes/vipPackage/index.vue、src/views/infra/gtnes/vipMember/index.vue
+--           （会员开通/支付流水经「会员管理」操作列「订单」按钮弹窗查看，无独立页面）
 --           桌面端 src/components/member/memberApi.js（category=Documentlayout）
 -- 幂等：表使用 CREATE TABLE IF NOT EXISTS，数据使用 NOT EXISTS 判断
 -- ================================================================
@@ -214,6 +215,17 @@ SELECT '会员次数调整', 'pay:vip-member:update', 3, 1,
        '', '#', NULL, NULL, 0, b'1', b'1', b'1', '1', NOW(), '1', NOW(), b'0'
 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM `system_menu` WHERE `permission` = 'pay:vip-member:update' AND `deleted` = b'0');
+
+-- 说明：会员开通/支付流水不设独立菜单，通过「会员管理」列表操作列的「订单」按钮弹窗查看
+-- （接口：GET /pay/vip/admin/order-records、/pay/vip/admin/order-records/statistics）。
+
+-- 「会员管理」下新增「会员订单查看」按钮权限（订单弹窗的 query 权限，幂等）
+INSERT INTO `system_menu` (`name`, `permission`, `type`, `sort`, `parent_id`, `path`, `icon`, `component`, `component_name`, `status`, `visible`, `keep_alive`, `always_show`, `creator`, `create_time`, `updater`, `update_time`, `deleted`)
+SELECT '会员订单查看', 'pay:vip-order:query', 3, 2,
+       (SELECT `id` FROM `system_menu` WHERE `permission` = 'pay:vip-member:query' AND `deleted` = b'0' ORDER BY `id` DESC LIMIT 1),
+       '', '#', NULL, NULL, 0, b'1', b'1', b'1', '1', NOW(), '1', NOW(), b'0'
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM `system_menu` WHERE `permission` = 'pay:vip-order:query' AND `deleted` = b'0');
 
 -- ---------------------------------------------------------------
 -- 4. 支付应用配置提示（请在管理后台「支付管理 -> 应用信息」操作，不要用 demo）
