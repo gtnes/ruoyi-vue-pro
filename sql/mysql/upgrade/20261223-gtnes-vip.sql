@@ -2,7 +2,7 @@
 -- ================================================================
 -- 会员通用功能（套餐 / 会员订单 / 会员权益）迁移脚本
 -- 配套后端：yudao-module-pay/.../gtnes/
--- 配套前端：管理后台 src/views/pay/vipPackage/index.vue
+-- 配套前端：管理后台 src/views/infra/gtnes/vipPackage/index.vue、src/views/infra/gtnes/vipMember/index.vue
 --           桌面端 src/components/member/memberApi.js（category=Documentlayout）
 -- 幂等：表使用 CREATE TABLE IF NOT EXISTS，数据使用 NOT EXISTS 判断
 -- ================================================================
@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS `infra_gtnes_vip_member` (
   `package_name` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT '' COMMENT '套餐名称',
   `total_quota` int NOT NULL DEFAULT -1 COMMENT '总次数；-1 表示不限次数',
   `used_quota` int NOT NULL DEFAULT 0 COMMENT '已用次数',
+  `quota_version` int NOT NULL DEFAULT 0 COMMENT '次数版本号；后台手动补次/重置时 +1，客户端据此以云端为准覆盖本地计数',
   `expire_time` datetime NULL DEFAULT NULL COMMENT '会员到期时间',
   `pay_order_id` bigint NULL DEFAULT NULL COMMENT '最近一次开通的支付单编号',
   `creator` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT '' COMMENT '创建者',
@@ -79,8 +80,42 @@ CREATE TABLE IF NOT EXISTS `infra_gtnes_vip_member` (
   UNIQUE INDEX `uk_vip_member_device_fingerprint` (`device_fingerprint`)
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '会员权益表';
 
+-- 兼容已建表：补齐 category 字段（幂等，若此前已单独执行过分类升级脚本则会跳过）
+SET @vip_category_exists := (
+  SELECT COUNT(1)
+  FROM `information_schema`.`COLUMNS`
+  WHERE `TABLE_SCHEMA` = DATABASE()
+    AND `TABLE_NAME` = 'infra_gtnes_vip_package'
+    AND `COLUMN_NAME` = 'category'
+);
+SET @vip_add_category_sql := IF(
+  @vip_category_exists = 0,
+  'ALTER TABLE `infra_gtnes_vip_package` ADD COLUMN `category` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT ''Documentlayout'' COMMENT ''分类（对应客户端标识）'' AFTER `name`',
+  'SELECT 1'
+);
+PREPARE vip_add_category_stmt FROM @vip_add_category_sql;
+EXECUTE vip_add_category_stmt;
+DEALLOCATE PREPARE vip_add_category_stmt;
+
+-- 兼容已建表：补齐 quota_version 字段（幂等）
+SET @vip_quota_version_exists := (
+  SELECT COUNT(1)
+  FROM `information_schema`.`COLUMNS`
+  WHERE `TABLE_SCHEMA` = DATABASE()
+    AND `TABLE_NAME` = 'infra_gtnes_vip_member'
+    AND `COLUMN_NAME` = 'quota_version'
+);
+SET @vip_add_quota_version_sql := IF(
+  @vip_quota_version_exists = 0,
+  'ALTER TABLE `infra_gtnes_vip_member` ADD COLUMN `quota_version` int NOT NULL DEFAULT 0 COMMENT ''次数版本号；后台手动补次/重置时 +1，客户端据此以云端为准覆盖本地计数'' AFTER `used_quota`',
+  'SELECT 1'
+);
+PREPARE vip_add_quota_version_stmt FROM @vip_add_quota_version_sql;
+EXECUTE vip_add_quota_version_stmt;
+DEALLOCATE PREPARE vip_add_quota_version_stmt;
+
 -- ---------------------------------------------------------------
--- 2. 初始套餐（可在管理后台「支付管理 -> 会员套餐」随时调整价格/次数/有效期）
+-- 2. 初始套餐（可在管理后台「PC软件管理 -> 会员套餐」随时调整价格/次数/有效期）
 -- ---------------------------------------------------------------
 
 INSERT INTO `infra_gtnes_vip_package`
@@ -96,27 +131,52 @@ FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM `infra_gtnes_vip_package` WHERE `name` = '企业版' AND `deleted` = b'0');
 
 -- ---------------------------------------------------------------
--- 3. 菜单与按钮权限（父菜单按名称动态取「支付管理」，位置紧跟「应用信息」下方，兼容不同库 id 偏移）
+-- 3. 菜单与按钮权限（「会员套餐」「会员管理」归入「PC软件管理」目录，位于版本管理、软件使用记录之后）
+--    目录处理：若已存在「软件管理」目录（20261219-software-manage.sql 创建）则先改名为「PC软件管理」；
+--    若目录不存在则新建，保证本脚本独立可执行。
 -- ---------------------------------------------------------------
 
-SET @vip_pay_parent_id := (SELECT `id` FROM `system_menu` WHERE `name` = '支付管理' AND `deleted` = b'0' ORDER BY `id` LIMIT 1);
-SET @vip_app_sort := (SELECT `sort` FROM `system_menu` WHERE `name` = '应用信息' AND `parent_id` = @vip_pay_parent_id AND `deleted` = b'0' ORDER BY `id` LIMIT 1);
-
--- 仅在「会员套餐」尚未插入时，把「应用信息」之后的兄弟菜单 sort +1 腾位（幂等）
+-- 3.1 目录「软件管理」→「PC软件管理」（已改名时影响 0 行，幂等）
 UPDATE `system_menu`
-SET `sort` = `sort` + 1
-WHERE `deleted` = b'0'
-  AND `parent_id` = @vip_pay_parent_id
-  AND `sort` > @vip_app_sort
-  AND NOT EXISTS (SELECT 1 FROM (SELECT 1 FROM `system_menu` WHERE `permission` = 'pay:vip-package:query' AND `deleted` = b'0') `t`);
+SET `name` = 'PC软件管理', `updater` = '1', `update_time` = NOW()
+WHERE `name` = '软件管理'
+  AND `type` = 1
+  AND `deleted` = b'0';
+
+-- 3.2 取目录编号；不存在时新建（挂「基础设施」下，兼容未执行过 20261219 脚本的库）
+SET @pc_software_dir_id := (
+  SELECT `id` FROM `system_menu`
+  WHERE `name` = 'PC软件管理' AND `type` = 1 AND `deleted` = b'0'
+  ORDER BY `id` LIMIT 1
+);
 
 INSERT INTO `system_menu` (`name`, `permission`, `type`, `sort`, `parent_id`, `path`, `icon`, `component`, `component_name`, `status`, `visible`, `keep_alive`, `always_show`, `creator`, `create_time`, `updater`, `update_time`, `deleted`)
-SELECT '会员套餐', 'pay:vip-package:query', 2, @vip_app_sort + 1, @vip_pay_parent_id,
-       'vip-package', 'ep:coin', 'pay/vipPackage/index', 'VipPackage', 0, b'1', b'1', b'1', '1', NOW(), '1', NOW(), b'0'
+SELECT 'PC软件管理', '', 1, 30, 2, 'software', 'ep:box', NULL, NULL, 0, b'1', b'1', b'1', '1', NOW(), '1', NOW(), b'0'
 FROM DUAL
-WHERE @vip_pay_parent_id IS NOT NULL
-  AND @vip_app_sort IS NOT NULL
+WHERE @pc_software_dir_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM `system_menu` WHERE `name` = 'PC软件管理' AND `type` = 1 AND `deleted` = b'0');
+
+SET @pc_software_dir_id := (
+  SELECT `id` FROM `system_menu`
+  WHERE `name` = 'PC软件管理' AND `type` = 1 AND `deleted` = b'0'
+  ORDER BY `id` LIMIT 1
+);
+
+-- 3.3 会员套餐（查看与维护套餐），按钮权限挂菜单下（幂等，按权限标识判断）
+INSERT INTO `system_menu` (`name`, `permission`, `type`, `sort`, `parent_id`, `path`, `icon`, `component`, `component_name`, `status`, `visible`, `keep_alive`, `always_show`, `creator`, `create_time`, `updater`, `update_time`, `deleted`)
+SELECT '会员套餐', 'pay:vip-package:query', 2, 3, @pc_software_dir_id,
+       'vip-package', 'ep:coin', 'infra/gtnes/vipPackage/index', 'VipPackage', 0, b'1', b'1', b'1', '1', NOW(), '1', NOW(), b'0'
+FROM DUAL
+WHERE @pc_software_dir_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM `system_menu` WHERE `permission` = 'pay:vip-package:query' AND `deleted` = b'0');
+
+-- 已插入过旧路径（pay/vipPackage/index）的存量行，统一修正为新前端路径（幂等）
+UPDATE `system_menu`
+SET `component` = 'infra/gtnes/vipPackage/index', `updater` = '1', `update_time` = NOW()
+WHERE `permission` = 'pay:vip-package:query'
+  AND `type` = 2
+  AND `deleted` = b'0'
+  AND `component` = 'pay/vipPackage/index';
 
 INSERT INTO `system_menu` (`name`, `permission`, `type`, `sort`, `parent_id`, `path`, `icon`, `component`, `component_name`, `status`, `visible`, `keep_alive`, `always_show`, `creator`, `create_time`, `updater`, `update_time`, `deleted`)
 SELECT '会员套餐新增/编辑', 'pay:vip-package:save', 3, 1,
@@ -131,6 +191,29 @@ SELECT '会员套餐删除', 'pay:vip-package:delete', 3, 2,
        '', '#', NULL, NULL, 0, b'1', b'1', b'1', '1', NOW(), '1', NOW(), b'0'
 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM `system_menu` WHERE `permission` = 'pay:vip-package:delete' AND `deleted` = b'0');
+
+-- 3.4 会员管理（查看会员次数、手动补次/重置），按钮权限挂菜单下（幂等，按权限标识判断）
+INSERT INTO `system_menu` (`name`, `permission`, `type`, `sort`, `parent_id`, `path`, `icon`, `component`, `component_name`, `status`, `visible`, `keep_alive`, `always_show`, `creator`, `create_time`, `updater`, `update_time`, `deleted`)
+SELECT '会员管理', 'pay:vip-member:query', 2, 4, @pc_software_dir_id,
+       'vip-member', 'ep:user', 'infra/gtnes/vipMember/index', 'VipMember', 0, b'1', b'1', b'1', '1', NOW(), '1', NOW(), b'0'
+FROM DUAL
+WHERE @pc_software_dir_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM `system_menu` WHERE `permission` = 'pay:vip-member:query' AND `deleted` = b'0');
+
+-- 已插入过旧路径（pay/vipMember/index）的存量行，统一修正为新前端路径（幂等）
+UPDATE `system_menu`
+SET `component` = 'infra/gtnes/vipMember/index', `updater` = '1', `update_time` = NOW()
+WHERE `permission` = 'pay:vip-member:query'
+  AND `type` = 2
+  AND `deleted` = b'0'
+  AND `component` = 'pay/vipMember/index';
+
+INSERT INTO `system_menu` (`name`, `permission`, `type`, `sort`, `parent_id`, `path`, `icon`, `component`, `component_name`, `status`, `visible`, `keep_alive`, `always_show`, `creator`, `create_time`, `updater`, `update_time`, `deleted`)
+SELECT '会员次数调整', 'pay:vip-member:update', 3, 1,
+       (SELECT `id` FROM `system_menu` WHERE `permission` = 'pay:vip-member:query' AND `deleted` = b'0' ORDER BY `id` DESC LIMIT 1),
+       '', '#', NULL, NULL, 0, b'1', b'1', b'1', '1', NOW(), '1', NOW(), b'0'
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM `system_menu` WHERE `permission` = 'pay:vip-member:update' AND `deleted` = b'0');
 
 -- ---------------------------------------------------------------
 -- 4. 支付应用配置提示（请在管理后台「支付管理 -> 应用信息」操作，不要用 demo）
