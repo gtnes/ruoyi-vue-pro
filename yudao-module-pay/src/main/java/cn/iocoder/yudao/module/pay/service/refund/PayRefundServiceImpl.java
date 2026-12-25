@@ -692,6 +692,16 @@ public class PayRefundServiceImpl implements PayRefundService {
         return count;
     }
 
+    @Override
+    public void syncRefund(Long id) {
+        PayRefundDO refund = refundMapper.selectById(id);
+        // 仅等待退款（WAITING）的退款单支持同步；退款成功、退款失败为终态，渠道查询以原退款单号为键，无法覆盖纠正
+        if (refund == null || !PayRefundStatusEnum.WAITING.getStatus().equals(refund.getStatus())) {
+            return;
+        }
+        syncRefund(refund);
+    }
+
     /**
      * 同步单个退款订单
      *

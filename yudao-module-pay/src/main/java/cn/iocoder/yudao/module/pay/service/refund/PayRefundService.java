@@ -89,4 +89,13 @@ public interface PayRefundService {
      */
     int syncRefund();
 
+    /**
+     * 同步单个退款单的渠道退款状态
+     *
+     * 仅等待退款（WAITING）的退款单会向渠道查询；退款成功、退款失败为终态，不做同步
+     *
+     * @param id 退款单编号
+     */
+    void syncRefund(Long id);
+
 }

@@ -9,10 +9,12 @@ import cn.iocoder.yudao.module.pay.controller.admin.refund.vo.*;
 import cn.iocoder.yudao.module.pay.convert.refund.PayRefundConvert;
 import cn.iocoder.yudao.module.pay.dal.dataobject.app.PayAppDO;
 import cn.iocoder.yudao.module.pay.dal.dataobject.refund.PayRefundDO;
+import cn.iocoder.yudao.module.pay.enums.refund.PayRefundStatusEnum;
 import cn.iocoder.yudao.module.pay.service.app.PayAppService;
 import cn.iocoder.yudao.module.pay.service.refund.PayRefundService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -45,10 +47,21 @@ public class PayRefundController {
 
     @GetMapping("/get")
     @Operation(summary = "获得退款订单")
-    @Parameter(name = "id", description = "编号", required = true, example = "1024")
+    @Parameters({
+            @Parameter(name = "id", description = "编号", required = true, example = "1024"),
+            @Parameter(name = "sync", description = "是否同步", example = "true")
+    })
     @PreAuthorize("@ss.hasPermission('pay:refund:query')")
-    public CommonResult<PayRefundDetailsRespVO> getRefund(@RequestParam("id") Long id) {
+    public CommonResult<PayRefundDetailsRespVO> getRefund(@RequestParam("id") Long id,
+                                                          @RequestParam(value = "sync", required = false) Boolean sync) {
         PayRefundDO refund = refundService.getRefund(id);
+        // sync 仅在等待退款时生效，主动向支付渠道查单
+        if (Boolean.TRUE.equals(sync) && refund != null
+                && PayRefundStatusEnum.WAITING.getStatus().equals(refund.getStatus())) {
+            refundService.syncRefund(id);
+            // 重新查询，因为同步后，可能会有变化
+            refund = refundService.getRefund(id);
+        }
         if (refund == null) {
             return success(new PayRefundDetailsRespVO());
         }
