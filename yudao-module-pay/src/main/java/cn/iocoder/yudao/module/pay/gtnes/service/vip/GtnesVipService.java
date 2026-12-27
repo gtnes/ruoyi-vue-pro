@@ -63,6 +63,10 @@ public interface GtnesVipService {
     /** 主动同步并查询订单支付状态 */
     GtnesVipVO.OrderStatusResp getOrderStatus(String merchantOrderId, Long payOrderId);
 
+    /** 桌面端：查询某设备某软件的已支付订单列表（个人中心展示，最多 10 条） */
+    java.util.List<GtnesVipVO.ClientOrderResp> getClientPaidOrders(@NotBlank(message = "设备指纹不能为空") String deviceFingerprint,
+                                                                   String appName);
+
     /** 支付成功回调：校验并开通会员（幂等） */
     Boolean handlePayNotify(@Valid PayOrderNotifyReqDTO reqDTO);
 

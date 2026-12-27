@@ -276,6 +276,12 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         return orderMapper.selectOrderRecordStatistics(deviceFingerprint);
     }
 
+    @Override
+    public java.util.List<GtnesVipVO.ClientOrderResp> getClientPaidOrders(String deviceFingerprint, String appName) {
+        java.util.List<GtnesVipOrderDO> list = orderMapper.selectPaidOrderList(deviceFingerprint, appName);
+        return BeanUtils.toBean(list, GtnesVipVO.ClientOrderResp.class);
+    }
+
     /** 退款原因默认值 */
     private static final String DEFAULT_REFUND_REASON = "管理后台会员订单退款";
 

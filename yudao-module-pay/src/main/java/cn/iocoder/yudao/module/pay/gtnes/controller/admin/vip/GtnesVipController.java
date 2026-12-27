@@ -81,6 +81,15 @@ public class GtnesVipController {
         return success(vipService.getOrderStatus(merchantOrderId, payOrderId));
     }
 
+    @GetMapping("/order/list")
+    @Operation(summary = "查询某设备某软件的已支付订单列表（桌面端个人中心展示）")
+    @PermitAll
+    public CommonResult<List<GtnesVipVO.ClientOrderResp>> getClientPaidOrders(
+            @RequestParam("deviceFingerprint") @NotBlank(message = "设备指纹不能为空") String deviceFingerprint,
+            @RequestParam(value = "appName", required = false) String appName) {
+        return success(vipService.getClientPaidOrders(deviceFingerprint, appName));
+    }
+
     @PostMapping("/pay-notify")
     @Operation(summary = "会员支付结果回调（由 pay_app.order_notify_url 调用）")
     @PermitAll

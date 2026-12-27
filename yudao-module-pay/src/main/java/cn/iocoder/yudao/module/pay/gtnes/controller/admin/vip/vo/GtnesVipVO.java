@@ -159,6 +159,27 @@ public class GtnesVipVO {
         private LocalDateTime expireTime;
     }
 
+    @Schema(description = "桌面端已支付订单列表响应")
+    @Data
+    public static class ClientOrderResp {
+        @Schema(description = "商户订单编号")
+        private String merchantOrderId;
+        @Schema(description = "套餐名称快照")
+        private String packageName;
+        @Schema(description = "支付金额，单位：分")
+        private Integer price;
+        @Schema(description = "可用次数快照；-1 表示不限次数")
+        private Integer quota;
+        @Schema(description = "有效天数快照；-1 表示长期有效")
+        private Integer validDays;
+        @Schema(description = "订单状态：10=已支付，20=已退款")
+        private Integer status;
+        @Schema(description = "支付成功时间")
+        private LocalDateTime payTime;
+        @Schema(description = "会员到期时间")
+        private LocalDateTime expireTime;
+    }
+
     @Schema(description = "消费一次会员次数请求（处理成功后调用）")
     @Data
     public static class QuotaConsumeReq {

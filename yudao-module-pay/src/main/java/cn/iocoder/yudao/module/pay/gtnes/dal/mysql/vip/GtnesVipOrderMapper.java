@@ -35,4 +35,14 @@ public interface GtnesVipOrderMapper extends BaseMapperX<GtnesVipOrderDO> {
         return respVO;
     }
 
+    /** 桌面端：查询某设备某软件的已支付/已退款订单（最近在前，最多 10 条） */
+    default java.util.List<GtnesVipOrderDO> selectPaidOrderList(String deviceFingerprint, String appName) {
+        return selectList(new LambdaQueryWrapperX<GtnesVipOrderDO>()
+                .eq(GtnesVipOrderDO::getDeviceFingerprint, deviceFingerprint)
+                .eq(GtnesVipOrderDO::getAppName, appName)
+                .in(GtnesVipOrderDO::getStatus, 10, 20)
+                .orderByDesc(GtnesVipOrderDO::getId)
+                .last("LIMIT 10"));
+    }
+
 }
