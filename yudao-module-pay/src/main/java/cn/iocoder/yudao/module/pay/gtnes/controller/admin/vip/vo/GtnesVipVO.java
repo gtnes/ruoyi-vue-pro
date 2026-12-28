@@ -331,9 +331,11 @@ public class GtnesVipVO {
         private String packageName;
         @Schema(description = "支付金额，单位：分")
         private Integer price;
-        @Schema(description = "支付渠道编码，如 wx_native")
-        private String payChannel;
-        @Schema(description = "订单状态：0=待支付，10=已支付，20=已退款，30=已关闭")
+        // 【已停用 2026-12-28】payChannel 随会员订单表冗余字段一并去除（支付渠道见 pay_order.channelCode）
+        // 恢复方式：还原 GtnesVipOrderDO.payChannel 后还原此字段
+        // @Schema(description = "支付渠道编码，如 wx_native")
+        // private String payChannel;
+        @Schema(description = "订单状态：0=待支付，10=已支付，20=已退款，30=已关闭（实时关联 pay_order.status）")
         private Integer status;
         @Schema(description = "支付单编号")
         private Long payOrderId;

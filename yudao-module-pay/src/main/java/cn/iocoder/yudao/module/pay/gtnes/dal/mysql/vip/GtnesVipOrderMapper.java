@@ -23,26 +23,32 @@ public interface GtnesVipOrderMapper extends BaseMapperX<GtnesVipOrderDO> {
                 .orderByDesc(GtnesVipOrderDO::getId));
     }
 
-    /** 管理后台统计某设备的已支付订单数与已支付总金额（分） */
-    default GtnesVipVO.OrderRecordStatisticsRespVO selectOrderRecordStatistics(String deviceFingerprint) {
-        java.util.List<GtnesVipOrderDO> paidList = selectList(new LambdaQueryWrapperX<GtnesVipOrderDO>()
-                .eq(GtnesVipOrderDO::getDeviceFingerprint, deviceFingerprint)
-                .eq(GtnesVipOrderDO::getStatus, 10));
-        GtnesVipVO.OrderRecordStatisticsRespVO respVO = new GtnesVipVO.OrderRecordStatisticsRespVO();
-        respVO.setPaidOrderCount(paidList.size());
-        respVO.setPaidTotalAmount(paidList.stream()
-                .mapToInt(record -> record.getPrice() == null ? 0 : record.getPrice()).sum());
-        return respVO;
-    }
+    // 【已停用 2026-12-28】已支付统计依赖 pay_order 状态，改由 GtnesVipServiceImpl.getAdminOrderRecordStatistics
+    // 批量关联 pay_order 实现（本表不再冗余 status 字段）
+    // 恢复方式：还原下方方法，并在 GtnesVipServiceImpl 中还原调用
+    // /** 管理后台统计某设备的已支付订单数与已支付总金额（分） */
+    // default GtnesVipVO.OrderRecordStatisticsRespVO selectOrderRecordStatistics(String deviceFingerprint) {
+    //     java.util.List<GtnesVipOrderDO> paidList = selectList(new LambdaQueryWrapperX<GtnesVipOrderDO>()
+    //             .eq(GtnesVipOrderDO::getDeviceFingerprint, deviceFingerprint)
+    //             .eq(GtnesVipOrderDO::getStatus, 10));
+    //     GtnesVipVO.OrderRecordStatisticsRespVO respVO = new GtnesVipVO.OrderRecordStatisticsRespVO();
+    //     respVO.setPaidOrderCount(paidList.size());
+    //     respVO.setPaidTotalAmount(paidList.stream()
+    //             .mapToInt(record -> record.getPrice() == null ? 0 : record.getPrice()).sum());
+    //     return respVO;
+    // }
 
-    /** 桌面端：查询某设备某软件的已支付/已退款订单（最近在前，最多 10 条） */
-    default java.util.List<GtnesVipOrderDO> selectPaidOrderList(String deviceFingerprint, String appName) {
+    /**
+     * 桌面端：查询某设备某软件的最近订单（最近在前，取 50 条备选）。
+     * 【2026-12-28 改造】本表不再冗余 status，"已支付/已退款" 过滤改由 Service 批量关联
+     * pay_order.status 后完成，再截取前 10 条
+     */
+    default java.util.List<GtnesVipOrderDO> selectRecentOrderList(String deviceFingerprint, String appName) {
         return selectList(new LambdaQueryWrapperX<GtnesVipOrderDO>()
                 .eq(GtnesVipOrderDO::getDeviceFingerprint, deviceFingerprint)
                 .eq(GtnesVipOrderDO::getAppName, appName)
-                .in(GtnesVipOrderDO::getStatus, 10, 20)
                 .orderByDesc(GtnesVipOrderDO::getId)
-                .last("LIMIT 10"));
+                .last("LIMIT 50"));
     }
 
 }

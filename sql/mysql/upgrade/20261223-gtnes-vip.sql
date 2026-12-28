@@ -43,13 +43,8 @@ CREATE TABLE IF NOT EXISTS `infra_gtnes_vip_order` (
   `price` int NOT NULL COMMENT '支付金额，单位：分',
   `quota` int NOT NULL DEFAULT -1 COMMENT '可用次数快照；-1 表示不限次数',
   `valid_days` int NOT NULL DEFAULT -1 COMMENT '有效天数快照；-1 表示长期有效',
-  `pay_order_id` bigint NULL DEFAULT NULL COMMENT '支付单编号，对应 pay_order.id',
-  `refund_order_id` bigint NULL DEFAULT NULL COMMENT '支付退款单编号，对应 pay_refund.id；非空表示已发起退款',
-  `refund_price` int NULL DEFAULT NULL COMMENT '退款金额，单位：分',
-  `refund_time` datetime NULL DEFAULT NULL COMMENT '退款成功时间',
-  `pay_channel` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT 'wx_native' COMMENT '支付渠道编码',
-  `status` tinyint NOT NULL DEFAULT 0 COMMENT '订单状态：0=待支付，10=已支付，20=已退款，30=已关闭',
-  `pay_time` datetime NULL DEFAULT NULL COMMENT '支付成功时间',
+  `pay_order_id` bigint NULL DEFAULT NULL COMMENT '支付单编号，对应 pay_order.id；支付状态/支付时间实时关联该表获取',
+  `refund_order_id` bigint NULL DEFAULT NULL COMMENT '支付退款单编号，对应 pay_refund.id；非空表示已发起退款，退款时间/金额实时关联该表获取',
   `expire_time` datetime NULL DEFAULT NULL COMMENT '订单过期时间',
   `creator` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT '' COMMENT '创建者',
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -61,6 +56,12 @@ CREATE TABLE IF NOT EXISTS `infra_gtnes_vip_order` (
   UNIQUE INDEX `uk_vip_merchant_order_id` (`merchant_order_id`),
   INDEX `idx_vip_order_device_fingerprint` (`device_fingerprint`)
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '会员订单表';
+-- 【2026-12-28 改造】支付状态唯一事实来源为 pay_order / pay_refund，本表不再冗余
+--   status / pay_time / refund_time / refund_price / pay_channel 列，
+--   展示与判断通过 pay_order_id / refund_order_id 实时关联获取，
+--   彻底避免「支付订单已退款、会员订单仍显示支付成功」的两层状态不一致。
+-- 恢复方式：还原上表被去除的列（status/pay_time/refund_time/refund_price/pay_channel），
+--   并还原 GtnesVipServiceImpl / GtnesVipOrderDO 中对应字段的写回逻辑（均有注释标记）。
 
 CREATE TABLE IF NOT EXISTS `infra_gtnes_vip_member` (
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '编号',
@@ -170,22 +171,24 @@ PREPARE vip_add_member_remark_stmt FROM @vip_add_member_remark_sql;
 EXECUTE vip_add_member_remark_stmt;
 DEALLOCATE PREPARE vip_add_member_remark_stmt;
 
--- 兼容已建表：补齐退款三字段（幂等；refund_order_id/refund_price/refund_time）
-SET @vip_refund_col_exists := (
-  SELECT COUNT(1)
-  FROM `information_schema`.`COLUMNS`
-  WHERE `TABLE_SCHEMA` = DATABASE()
-    AND `TABLE_NAME` = 'infra_gtnes_vip_order'
-    AND `COLUMN_NAME` = 'refund_order_id'
-);
-SET @vip_add_refund_sql := IF(
-  @vip_refund_col_exists = 0,
-  'ALTER TABLE `infra_gtnes_vip_order` ADD COLUMN `refund_order_id` bigint NULL DEFAULT NULL COMMENT ''支付退款单编号，对应 pay_refund.id；非空表示已发起退款'' AFTER `pay_order_id`, ADD COLUMN `refund_price` int NULL DEFAULT NULL COMMENT ''退款金额，单位：分'' AFTER `refund_order_id`, ADD COLUMN `refund_time` datetime NULL DEFAULT NULL COMMENT ''退款成功时间'' AFTER `refund_price`',
-  'SELECT 1'
-);
-PREPARE vip_add_refund_stmt FROM @vip_add_refund_sql;
-EXECUTE vip_add_refund_stmt;
-DEALLOCATE PREPARE vip_add_refund_stmt;
+-- 【已停用 2026-12-28】退款三字段兼容块：会员订单表改造后不再有 refund_price/refund_time 列
+-- （退款时间/金额实时关联 pay_refund 获取），执行此块会导致新旧结构不一致。
+-- 恢复方式：还原 GtnesVipOrderDO 冗余字段与 Service 写回逻辑后，取消本块注释
+-- SET @vip_refund_col_exists := (
+--   SELECT COUNT(1)
+--   FROM `information_schema`.`COLUMNS`
+--   WHERE `TABLE_SCHEMA` = DATABASE()
+--     AND `TABLE_NAME` = 'infra_gtnes_vip_order'
+--     AND `COLUMN_NAME` = 'refund_order_id'
+-- );
+-- SET @vip_add_refund_sql := IF(
+--   @vip_refund_col_exists = 0,
+--   'ALTER TABLE `infra_gtnes_vip_order` ADD COLUMN `refund_order_id` bigint NULL DEFAULT NULL COMMENT ''支付退款单编号，对应 pay_refund.id；非空表示已发起退款'' AFTER `pay_order_id`, ADD COLUMN `refund_price` int NULL DEFAULT NULL COMMENT ''退款金额，单位：分'' AFTER `refund_order_id`, ADD COLUMN `refund_time` datetime NULL DEFAULT NULL COMMENT ''退款成功时间'' AFTER `refund_price`',
+--   'SELECT 1'
+-- );
+-- PREPARE vip_add_refund_stmt FROM @vip_add_refund_sql;
+-- EXECUTE vip_add_refund_stmt;
+-- DEALLOCATE PREPARE vip_add_refund_stmt;
 
 -- ---------------------------------------------------------------
 -- 2. 初始套餐（可在管理后台「PC软件管理 -> 会员套餐」随时调整价格/次数/有效期）

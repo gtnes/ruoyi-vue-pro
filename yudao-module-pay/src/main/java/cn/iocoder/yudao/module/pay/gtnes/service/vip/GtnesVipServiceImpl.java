@@ -18,6 +18,9 @@ import cn.iocoder.yudao.module.pay.enums.refund.PayRefundStatusEnum;
 import cn.iocoder.yudao.module.pay.controller.admin.order.vo.PayOrderSubmitReqVO;
 import cn.iocoder.yudao.module.pay.controller.admin.order.vo.PayOrderSubmitRespVO;
 import cn.iocoder.yudao.module.pay.dal.dataobject.order.PayOrderDO;
+import cn.iocoder.yudao.module.pay.dal.dataobject.refund.PayRefundDO;
+import cn.iocoder.yudao.module.pay.dal.mysql.order.PayOrderMapper;
+import cn.iocoder.yudao.module.pay.dal.mysql.refund.PayRefundMapper;
 import cn.iocoder.yudao.module.pay.enums.order.PayOrderStatusEnum;
 import cn.iocoder.yudao.module.pay.framework.pay.config.PayProperties;
 import cn.iocoder.yudao.module.pay.gtnes.controller.admin.vip.vo.GtnesVipVO;
@@ -79,6 +82,11 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     private GtnesVipMemberMapper memberMapper;
     @Resource
     private GtnesSoftwareRecordMapper gtnesSoftwareRecordMapper;
+    /** 支付单/退款单 Mapper：会员订单表不再冗余支付状态，展示与判断实时关联 pay_order / pay_refund */
+    @Resource
+    private PayOrderMapper payOrderMapper;
+    @Resource
+    private PayRefundMapper payRefundMapper;
     @Resource
     private PayOrderApi payOrderApi;
     @Resource
@@ -268,18 +276,99 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     @Override
     public PageResult<GtnesVipVO.OrderRecordRespVO> getAdminOrderRecords(GtnesVipVO.OrderRecordPageReqVO reqVO) {
         PageResult<GtnesVipOrderDO> pageResult = orderMapper.selectOrderRecordPage(reqVO);
-        return BeanUtils.toBean(pageResult, GtnesVipVO.OrderRecordRespVO.class);
+        List<GtnesVipVO.OrderRecordRespVO> vos = BeanUtils.toBean(pageResult.getList(), GtnesVipVO.OrderRecordRespVO.class);
+        // 支付状态/支付时间/退款时间/退款金额实时关联 pay 模块取权威值（批量 IN 查询，避免 N+1）
+        java.util.Map<Long, PayOrderDO> payOrderMap = getPayOrderMap(vos.stream()
+                .map(GtnesVipVO.OrderRecordRespVO::getPayOrderId).collect(java.util.stream.Collectors.toSet()));
+        java.util.Map<Long, PayRefundDO> refundMap = getRefundMap(vos.stream()
+                .map(GtnesVipVO.OrderRecordRespVO::getRefundOrderId).collect(java.util.stream.Collectors.toSet()));
+        for (GtnesVipVO.OrderRecordRespVO vo : vos) {
+            fillPayInfo(vo::setStatus, vo::setPayTime, vo::setRefundTime, vo::setRefundPrice,
+                    payOrderMap.get(vo.getPayOrderId()), refundMap.get(vo.getRefundOrderId()));
+        }
+        return new PageResult<>(vos, pageResult.getTotal());
     }
 
     @Override
     public GtnesVipVO.OrderRecordStatisticsRespVO getAdminOrderRecordStatistics(String deviceFingerprint) {
-        return orderMapper.selectOrderRecordStatistics(deviceFingerprint);
+        // 已支付 = 关联 pay_order.status 为支付成功（已退款的支付单状态为已退款，天然不计入）
+        List<GtnesVipOrderDO> orders = orderMapper.selectList(new LambdaQueryWrapperX<GtnesVipOrderDO>()
+                .eq(GtnesVipOrderDO::getDeviceFingerprint, deviceFingerprint));
+        java.util.Map<Long, PayOrderDO> payOrderMap = getPayOrderMap(orders.stream()
+                .map(GtnesVipOrderDO::getPayOrderId).collect(java.util.stream.Collectors.toSet()));
+        int paidCount = 0;
+        int paidTotal = 0;
+        for (GtnesVipOrderDO order : orders) {
+            PayOrderDO payOrder = payOrderMap.get(order.getPayOrderId());
+            if (payOrder != null && PayOrderStatusEnum.isSuccess(payOrder.getStatus())) {
+                paidCount++;
+                paidTotal += order.getPrice() == null ? 0 : order.getPrice();
+            }
+        }
+        GtnesVipVO.OrderRecordStatisticsRespVO respVO = new GtnesVipVO.OrderRecordStatisticsRespVO();
+        respVO.setPaidOrderCount(paidCount);
+        respVO.setPaidTotalAmount(paidTotal);
+        return respVO;
     }
 
     @Override
     public java.util.List<GtnesVipVO.ClientOrderResp> getClientPaidOrders(String deviceFingerprint, String appName) {
-        java.util.List<GtnesVipOrderDO> list = orderMapper.selectPaidOrderList(deviceFingerprint, appName);
-        return BeanUtils.toBean(list, GtnesVipVO.ClientOrderResp.class);
+        // 取最近订单后按 pay_order.status 过滤"已支付/已退款"，再截取前 10 条
+        List<GtnesVipOrderDO> list = orderMapper.selectRecentOrderList(deviceFingerprint, appName);
+        java.util.Map<Long, PayOrderDO> payOrderMap = getPayOrderMap(list.stream()
+                .map(GtnesVipOrderDO::getPayOrderId).collect(java.util.stream.Collectors.toSet()));
+        List<GtnesVipVO.ClientOrderResp> result = new java.util.ArrayList<>();
+        for (GtnesVipOrderDO order : list) {
+            PayOrderDO payOrder = payOrderMap.get(order.getPayOrderId());
+            if (payOrder == null || !PayOrderStatusEnum.isSuccess(payOrder.getStatus())
+                    && !PayOrderStatusEnum.REFUND.getStatus().equals(payOrder.getStatus())) {
+                continue;
+            }
+            GtnesVipVO.ClientOrderResp resp = BeanUtils.toBean(order, GtnesVipVO.ClientOrderResp.class);
+            resp.setStatus(payOrder.getStatus());
+            resp.setPayTime(payOrder.getSuccessTime());
+            result.add(resp);
+            if (result.size() >= 10) {
+                break;
+            }
+        }
+        return result;
+    }
+
+    /** 批量查询支付单（按 id 集合），用于会员订单展示/判断时实时取支付状态 */
+    private java.util.Map<Long, PayOrderDO> getPayOrderMap(java.util.Set<Long> payOrderIds) {
+        payOrderIds.removeIf(Objects::isNull);
+        if (payOrderIds.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        return payOrderMapper.selectList(new LambdaQueryWrapperX<PayOrderDO>()
+                        .in(PayOrderDO::getId, payOrderIds)).stream()
+                .collect(java.util.stream.Collectors.toMap(PayOrderDO::getId, r -> r, (a, b) -> a));
+    }
+
+    /** 批量查询退款单（按 id 集合），用于取退款成功时间/退款金额 */
+    private java.util.Map<Long, PayRefundDO> getRefundMap(java.util.Set<Long> refundOrderIds) {
+        refundOrderIds.removeIf(Objects::isNull);
+        if (refundOrderIds.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        return payRefundMapper.selectList(new LambdaQueryWrapperX<PayRefundDO>()
+                        .in(PayRefundDO::getId, refundOrderIds)).stream()
+                .collect(java.util.stream.Collectors.toMap(PayRefundDO::getId, r -> r, (a, b) -> a));
+    }
+
+    /** 按支付单/退款单权威数据填充展示字段（状态、支付时间、退款时间、退款金额） */
+    private void fillPayInfo(java.util.function.Consumer<Integer> statusSetter,
+                             java.util.function.Consumer<LocalDateTime> payTimeSetter,
+                             java.util.function.Consumer<LocalDateTime> refundTimeSetter,
+                             java.util.function.Consumer<Integer> refundPriceSetter,
+                             PayOrderDO payOrder, PayRefundDO refund) {
+        statusSetter.accept(payOrder == null ? PayOrderStatusEnum.WAITING.getStatus() : payOrder.getStatus());
+        payTimeSetter.accept(payOrder == null ? null : payOrder.getSuccessTime());
+        if (refund != null) {
+            refundTimeSetter.accept(refund.getSuccessTime());
+            refundPriceSetter.accept(refund.getRefundPrice());
+        }
     }
 
     /** 退款原因默认值 */
@@ -287,12 +376,15 @@ public class GtnesVipServiceImpl implements GtnesVipService {
 
     @Override
     public void refundAdminOrder(GtnesVipVO.OrderRefundReq reqVO, String userIp) {
-        // 1. 校验订单可退款：存在、已支付、未发起过退款
+        // 1. 校验订单可退款：存在、已支付（以 pay_order.status 为准）、未发起过退款
         GtnesVipOrderDO order = orderMapper.selectById(reqVO.getId());
         if (order == null) {
             throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_NOT_FOUND);
         }
-        if (!PayOrderStatusEnum.isSuccess(order.getStatus())) {
+        PayOrderDO payOrder = payOrderMapper.selectById(order.getPayOrderId());
+        // 【2026-12-28 改造】原判断为本表冗余 status 字段（注释保留）：
+        // if (!PayOrderStatusEnum.isSuccess(order.getStatus())) { ... }
+        if (payOrder == null || !PayOrderStatusEnum.isSuccess(payOrder.getStatus())) {
             throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_REFUND_FAIL_NOT_SUCCESS);
         }
         if (order.getRefundOrderId() != null) {
@@ -307,10 +399,10 @@ public class GtnesVipServiceImpl implements GtnesVipService {
                 .setMerchantRefundId(order.getId() + "-refund")
                 .setReason(reason)
                 .setPrice(order.getPrice()));
-        // 3. 记录退款单到会员订单（退款成功后由 /pay/vip/refund-notify 回调更新状态）
+        // 3. 记录退款单编号到会员订单（"已发起退款"标记，防止重复发起）；
+        //    退款金额/退款时间不再冗余保存，展示时实时关联 pay_refund 取值
         orderMapper.updateById(new GtnesVipOrderDO().setId(order.getId())
-                .setRefundOrderId(payRefundId)
-                .setRefundPrice(order.getPrice()));
+                .setRefundOrderId(payRefundId));
         log.info("[refundAdminOrder][会员订单({}) 发起退款，退款单({})，金额({}分)]",
                 order.getId(), payRefundId, order.getPrice());
     }
@@ -330,7 +422,7 @@ public class GtnesVipServiceImpl implements GtnesVipService {
                     order.getId(), reqDTO.getPayRefundId(), toJsonString(order));
             throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_REFUND_FAIL_REFUND_ORDER_ID_ERROR);
         }
-        // 2. 查询退款单：仅退款成功时写回订单；失败/结果未知的通知直接确认返回，避免通知任务反复重试
+        // 2. 查询退款单：仅退款成功时确认返回；失败/结果未知的通知直接确认返回，避免通知任务反复重试
         PayRefundRespDTO refund = payRefundApi.getRefund(reqDTO.getPayRefundId());
         if (refund == null) {
             throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_REFUND_FAIL_REFUND_NOT_FOUND);
@@ -340,18 +432,28 @@ public class GtnesVipServiceImpl implements GtnesVipService {
                     order.getId(), reqDTO.getPayRefundId(), refund.getStatus());
             return true;
         }
-        // 3. 幂等更新订单状态为已退款（仅当仍为已支付时更新），并补全退款单编号/金额（覆盖"发起时渠道失败未写回"的场景）
-        int updated = orderMapper.update(new GtnesVipOrderDO()
-                        .setStatus(PayOrderStatusEnum.REFUND.getStatus())
-                        .setRefundOrderId(reqDTO.getPayRefundId())
-                        .setRefundPrice(order.getPrice())
-                        .setRefundTime(refund.getSuccessTime()),
-                new LambdaQueryWrapperX<GtnesVipOrderDO>()
-                        .eq(GtnesVipOrderDO::getId, order.getId())
-                        .eq(GtnesVipOrderDO::getStatus, PayOrderStatusEnum.SUCCESS.getStatus()));
-        if (updated == 0) {
-            log.info("[handleRefundNotify][会员订单({}) 已处理过退款回调，幂等返回]", order.getId());
+        // 3. 【2026-12-28 改造】本表不再冗余 status/refundTime/refundPrice，无需写回；
+        //    展示时通过 refundOrderId 实时关联 pay_refund 取退款时间/金额。
+        //    仅兜底补全 refundOrderId（覆盖"发起时写回失败"的极端场景），幂等
+        if (order.getRefundOrderId() == null) {
+            orderMapper.updateById(new GtnesVipOrderDO().setId(order.getId())
+                    .setRefundOrderId(reqDTO.getPayRefundId()));
+            log.info("[handleRefundNotify][会员订单({}) 兜底补全退款单编号({})]", order.getId(), reqDTO.getPayRefundId());
         }
+        // 原状态写回逻辑（注释保留）：更新 status 为已退款 + refundOrderId/refundPrice/refundTime，
+        // 恢复方式：还原 GtnesVipOrderDO 的冗余字段后还原下方更新
+        // int updated = orderMapper.update(new GtnesVipOrderDO()
+        //                 .setStatus(PayOrderStatusEnum.REFUND.getStatus())
+        //                 .setRefundOrderId(reqDTO.getPayRefundId())
+        //                 .setRefundPrice(order.getPrice())
+        //                 .setRefundTime(refund.getSuccessTime()),
+        //         new LambdaQueryWrapperX<GtnesVipOrderDO>()
+        //                 .eq(GtnesVipOrderDO::getId, order.getId())
+        //                 .eq(GtnesVipOrderDO::getStatus, PayOrderStatusEnum.SUCCESS.getStatus()));
+        // if (updated == 0) {
+        //     log.info("[handleRefundNotify][会员订单({}) 已处理过退款回调，幂等返回]", order.getId());
+        // }
+        log.info("[handleRefundNotify][会员订单({}) 退款成功确认，退款单({})]", order.getId(), reqDTO.getPayRefundId());
         return true;
     }
 
@@ -369,7 +471,7 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         String merchantOrderId = "VIP" + DateUtil.format(DateUtil.date(), "yyyyMMddHHmmssSSS")
                 + RandomUtil.randomNumbers(6);
 
-        // 2. 创建会员订单
+        // 2. 创建会员订单（【2026-12-28 改造】不再冗余 status/payChannel，支付状态以 pay_order 为准）
         GtnesVipOrderDO vipOrder = GtnesVipOrderDO.builder()
                 .merchantOrderId(merchantOrderId)
                 .deviceFingerprint(reqVO.getDeviceFingerprint())
@@ -380,8 +482,6 @@ public class GtnesVipServiceImpl implements GtnesVipService {
                 .price(pkg.getPrice())
                 .quota(pkg.getQuota())
                 .validDays(pkg.getValidDays())
-                .payChannel(payChannel)
-                .status(PayOrderStatusEnum.WAITING.getStatus())
                 .expireTime(expireTime)
                 .build();
         orderMapper.insert(vipOrder);
@@ -408,10 +508,11 @@ public class GtnesVipServiceImpl implements GtnesVipService {
                 throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_CREATE_FAIL);
             }
         } catch (Exception ex) {
-            // 下单失败时关闭会员订单，避免残留待支付订单
-            orderMapper.updateById(new GtnesVipOrderDO()
-                    .setId(vipOrder.getId())
-                    .setStatus(PayOrderStatusEnum.CLOSED.getStatus()));
+            // 下单失败时删除刚插入的会员订单，避免残留（【2026-12-28 改造】原为置为已关闭状态，注释保留：
+            // orderMapper.updateById(new GtnesVipOrderDO().setId(vipOrder.getId())
+            //         .setStatus(PayOrderStatusEnum.CLOSED.getStatus()));
+            // 恢复方式：还原 GtnesVipOrderDO.status 字段后还原此处）
+            orderMapper.deleteById(vipOrder.getId());
             log.error("[createOrder][会员订单({}) 创建支付单失败]", merchantOrderId, ex);
             throw ex instanceof cn.iocoder.yudao.framework.common.exception.ServiceException
                     ? (cn.iocoder.yudao.framework.common.exception.ServiceException) ex
@@ -443,34 +544,28 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         if (payOrderId != null && !Objects.equals(payOrderId, vipOrder.getPayOrderId())) {
             throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_PAY_ORDER_ID_NOT_MATCH);
         }
-        // 待支付且下单超过 10 秒时主动向支付渠道同步一次状态，避免回调延迟导致前端一直等待
-        if (Objects.equals(vipOrder.getStatus(), PayOrderStatusEnum.WAITING.getStatus())
-                && vipOrder.getPayOrderId() != null) {
-            PayOrderDO payOrder = payOrderService.getOrder(vipOrder.getPayOrderId());
-            if (payOrder != null && PayOrderStatusEnum.isWaiting(payOrder.getStatus())
-                    && payOrder.getCreateTime() != null
-                    && payOrder.getCreateTime().isBefore(LocalDateTime.now().minusSeconds(10))) {
-                payOrderService.syncOrderQuietly(vipOrder.getPayOrderId());
-                payOrder = payOrderService.getOrder(vipOrder.getPayOrderId());
-            }
-            if (payOrder != null) {
-                if (PayOrderStatusEnum.isSuccess(payOrder.getStatus())) {
-                    activateMembership(vipOrder, payOrder);
-                } else if (PayOrderStatusEnum.isClosed(payOrder.getStatus())) {
-                    orderMapper.updateById(new GtnesVipOrderDO()
-                            .setId(vipOrder.getId())
-                            .setStatus(PayOrderStatusEnum.CLOSED.getStatus()));
-                }
-            }
-            vipOrder = orderMapper.selectById(vipOrder.getId());
+        // 支付状态以 pay_order 为权威来源（【2026-12-28 改造】不再读写本表冗余 status，注释保留原逻辑）
+        PayOrderDO payOrder = vipOrder.getPayOrderId() == null
+                ? null : payOrderService.getOrder(vipOrder.getPayOrderId());
+        // 支付单仍待支付且创建超过 10 秒时主动向支付渠道同步一次状态，避免回调延迟导致前端一直等待
+        if (payOrder != null && PayOrderStatusEnum.isWaiting(payOrder.getStatus())
+                && payOrder.getCreateTime() != null
+                && payOrder.getCreateTime().isBefore(LocalDateTime.now().minusSeconds(10))) {
+            payOrderService.syncOrderQuietly(vipOrder.getPayOrderId());
+            payOrder = payOrderService.getOrder(vipOrder.getPayOrderId());
         }
+        if (payOrder != null && PayOrderStatusEnum.isSuccess(payOrder.getStatus())) {
+            activateMembership(vipOrder, payOrder);
+        }
+        // 原逻辑（依赖本表 status）：if (Objects.equals(vipOrder.getStatus(), WAITING) && ...) { 同步渠道；
+        // 成功则 activateMembership；已关闭则将本表 status 置为 CLOSED；再重查本表 }
         GtnesVipVO.StatusResp memberStatus = getStatus(new GtnesVipVO.StatusReq()
                 .setDeviceFingerprint(vipOrder.getDeviceFingerprint())
                 .setAppName(vipOrder.getAppName()));
         GtnesVipVO.OrderStatusResp resp = new GtnesVipVO.OrderStatusResp();
         resp.setMerchantOrderId(merchantOrderId);
-        resp.setStatus(vipOrder.getStatus());
-        resp.setPaid(PayOrderStatusEnum.isSuccess(vipOrder.getStatus()));
+        resp.setStatus(payOrder == null ? PayOrderStatusEnum.WAITING.getStatus() : payOrder.getStatus());
+        resp.setPaid(payOrder != null && PayOrderStatusEnum.isSuccess(payOrder.getStatus()));
         resp.setIsMember(memberStatus.getIsMember());
         resp.setExpireTime(memberStatus.getExpireTime());
         return resp;
@@ -500,22 +595,23 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     }
 
     /**
-     * 幂等开通会员：先原子更新订单状态，再写入 / 续期会员权益
+     * 幂等开通会员（【2026-12-28 改造】原以"本表 status 原子更新 待支付→已支付"作为幂等守卫，
+     * 现改为：该设备+软件的会员记录 payOrderId 大于等于当前支付单编号时视为已开通，幂等返回
+     * （pay_order.id 单调递增，可同时防住旧订单回调延迟重放导致的重复续期）。
+     * 回调与客户端轮询并发触发的场景下，双方读取同一 member 基准计算续期，结果一致，无重复延长风险；
+     * 并发首开时唯一索引(设备+软件)兜底，后到的一方插入失败由通知任务重试后幂等返回）
      */
     private void activateMembership(GtnesVipOrderDO vipOrder, PayOrderDO payOrder) {
-        int updated = orderMapper.update(new GtnesVipOrderDO()
-                        .setStatus(PayOrderStatusEnum.SUCCESS.getStatus())
-                        .setPayTime(LocalDateTime.now()),
-                new LambdaQueryWrapperX<GtnesVipOrderDO>()
-                        .eq(GtnesVipOrderDO::getId, vipOrder.getId())
-                        .eq(GtnesVipOrderDO::getStatus, PayOrderStatusEnum.WAITING.getStatus()));
-        if (updated == 0) {
-            return; // 已处理过，幂等返回
-        }
         LocalDateTime now = LocalDateTime.now();
         // 会员身份 = 设备指纹 + 软件名称：同一设备不同软件各自开通，互不影响；仅同软件再次购买时续期
         GtnesVipMemberDO member = memberMapper.selectByFingerprintAndApp(
                 vipOrder.getDeviceFingerprint(), vipOrder.getAppName());
+        // 幂等守卫：会员记录的 payOrderId 大于等于当前支付单编号时说明已开通过（含旧订单回调延迟重放的场景，
+        // pay_order.id 单调递增，旧单编号必然更小），直接返回，避免旧订单通知二次续期
+        if (member != null && member.getPayOrderId() != null
+                && member.getPayOrderId() >= payOrder.getId()) {
+            return;
+        }
         LocalDateTime baseTime = member != null && member.getExpireTime() != null
                 && member.getExpireTime().isAfter(now) ? member.getExpireTime() : now;
         int validDays = vipOrder.getValidDays() == null || vipOrder.getValidDays() < 0
