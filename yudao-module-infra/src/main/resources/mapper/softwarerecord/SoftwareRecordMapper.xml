@@ -21,6 +21,13 @@
         LIMIT 1
     </select>
 
+    <!-- 按设备指纹 + 软件类别查询：同一设备每个软件类别各一条记录 -->
+    <select id="selectByFingerprintAndAppType" resultType="cn.iocoder.yudao.module.infra.dal.dataobject.softwarerecord.SoftwareRecordDO">
+        SELECT * FROM infra_gtnes_software_record
+        WHERE device_fingerprint = #{deviceFingerprint} AND app_type = #{appType} AND deleted = 0
+        LIMIT 1
+    </select>
+
     <!-- 查询今日新增合计：统计创建日期为今天的数据条数 -->
     <select id="selectTodayNewCount" resultType="Long">
         SELECT COUNT(*) FROM infra_gtnes_software_record

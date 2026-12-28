@@ -35,6 +35,15 @@ public interface SoftwareRecordMapper extends BaseMapperX<SoftwareRecordDO> {
     SoftwareRecordDO selectByFingerprint(String deviceFingerprint);
 
     /**
+     * 按设备指纹 + 软件类别查询使用记录（同一设备每个软件类别各一条记录）
+     *
+     * @param deviceFingerprint 设备指纹
+     * @param appType 软件类别
+     * @return 使用记录
+     */
+    SoftwareRecordDO selectByFingerprintAndAppType(@Param("deviceFingerprint") String deviceFingerprint, @Param("appType") Integer appType);
+
+    /**
      * 查询今日新增合计
      * <p>
      * 统计创建日期为今天的数据条数

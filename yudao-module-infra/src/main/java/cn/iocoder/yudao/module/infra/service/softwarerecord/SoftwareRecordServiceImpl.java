@@ -100,8 +100,9 @@ public class SoftwareRecordServiceImpl implements SoftwareRecordService {
     }
 
     /**
-     * 根据设备指纹和IP创建或更新软件使用记录
+     * 根据设备指纹、软件类别和IP创建或更新软件使用记录
      * <p>
+     * 同一设备的每个软件类别（appType）各自保留一条记录，互不覆盖。
      * 使用悲观锁机制防止并发插入重复数据：
      * 1. 先尝试查询已有记录
      * 2. 如果存在则更新
@@ -120,7 +121,10 @@ public class SoftwareRecordServiceImpl implements SoftwareRecordService {
     @Transactional(rollbackFor = Exception.class)
     public void createOrUpdateByFingerprintAndIp(String deviceFingerprint, String ip, Integer platform, Integer bit, String platformName, String osRelease, Integer appType, String appVersion) {
         // 先查询是否存在记录（包括已删除的，用于处理唯一索引冲突）
-        SoftwareRecordDO record = softwareRecordMapper.selectByFingerprint(deviceFingerprint);
+        // appType 为空时兼容旧逻辑按设备指纹查询，否则按 设备指纹+appType 查询
+        SoftwareRecordDO record = (appType == null)
+                ? softwareRecordMapper.selectByFingerprint(deviceFingerprint)
+                : softwareRecordMapper.selectByFingerprintAndAppType(deviceFingerprint, appType);
 
         if (record != null) {
             // 更新现有记录
@@ -132,8 +136,10 @@ public class SoftwareRecordServiceImpl implements SoftwareRecordService {
                 doInsertRecord(deviceFingerprint, ip, platform, bit, osRelease, appType, appVersion);
             } catch (org.springframework.dao.DuplicateKeyException e) {
                 // 并发情况下，其他线程已经插入，重新查询并更新
-                log.warn("设备指纹 [{}] 并发插入冲突，转为更新操作", deviceFingerprint);
-                SoftwareRecordDO existRecord = softwareRecordMapper.selectByFingerprint(deviceFingerprint);
+                log.warn("设备指纹 [{}] 软件类别 [{}] 并发插入冲突，转为更新操作", deviceFingerprint, appType);
+                SoftwareRecordDO existRecord = (appType == null)
+                        ? softwareRecordMapper.selectByFingerprint(deviceFingerprint)
+                        : softwareRecordMapper.selectByFingerprintAndAppType(deviceFingerprint, appType);
                 if (existRecord != null) {
                     doUpdateRecord(existRecord, ip, platform, bit, osRelease, appType, appVersion);
                 }

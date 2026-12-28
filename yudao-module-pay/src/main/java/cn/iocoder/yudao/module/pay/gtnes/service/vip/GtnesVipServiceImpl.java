@@ -183,23 +183,32 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     public List<GtnesVipVO.MemberRespVO> getAdminMembers(GtnesVipVO.MemberPageReqVO reqVO) {
         List<GtnesVipMemberDO> members = memberMapper.selectMemberList(
                 reqVO.getDeviceFingerprint(), reqVO.getPackageName(), reqVO.getAppName());
-        // 批量查询软件使用记录，补充 IP 与软件平台（表按设备指纹唯一存储）
+        // 批量查询软件使用记录，补充 IP 与软件平台（表按 设备指纹+appType 唯一存储，同一设备每个软件各一条）
         java.util.Set<String> fingerprints = new java.util.HashSet<>();
         for (GtnesVipMemberDO member : members) {
             if (StrUtil.isNotBlank(member.getDeviceFingerprint())) {
                 fingerprints.add(member.getDeviceFingerprint());
             }
         }
-        java.util.Map<String, GtnesSoftwareRecordDO> recordMap = fingerprints.isEmpty()
-                ? java.util.Collections.emptyMap()
-                : gtnesSoftwareRecordMapper.selectByFingerprints(fingerprints).stream()
-                        .collect(java.util.stream.Collectors.toMap(
-                                GtnesSoftwareRecordDO::getDeviceFingerprint, r -> r, (a, b) -> a));
+        java.util.List<GtnesSoftwareRecordDO> records = fingerprints.isEmpty()
+                ? java.util.Collections.emptyList()
+                : gtnesSoftwareRecordMapper.selectByFingerprints(fingerprints);
+        // 组合键：设备指纹 + appType
+        java.util.Map<String, GtnesSoftwareRecordDO> recordMap = records.stream()
+                .filter(r -> r.getAppType() != null)
+                .collect(java.util.stream.Collectors.toMap(
+                        r -> r.getDeviceFingerprint() + ":" + r.getAppType(), r -> r, (a, b) -> a));
+        // 兜底：appType 为空的旧记录，按设备指纹取第一条
+        java.util.Map<String, GtnesSoftwareRecordDO> fingerprintFirstMap = records.stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        GtnesSoftwareRecordDO::getDeviceFingerprint, r -> r, (a, b) -> a));
         LocalDateTime now = LocalDateTime.now();
         List<GtnesVipVO.MemberRespVO> result = new java.util.ArrayList<>(members.size());
         for (GtnesVipMemberDO member : members) {
             GtnesVipVO.MemberRespVO vo = BeanUtils.toBean(member, GtnesVipVO.MemberRespVO.class);
-            GtnesSoftwareRecordDO record = recordMap.get(member.getDeviceFingerprint());
+            GtnesSoftwareRecordDO record = (member.getAppType() == null)
+                    ? fingerprintFirstMap.get(member.getDeviceFingerprint())
+                    : recordMap.get(member.getDeviceFingerprint() + ":" + member.getAppType());
             if (record != null) {
                 vo.setIp(record.getIp());
                 vo.setPlatform(record.getPlatform());

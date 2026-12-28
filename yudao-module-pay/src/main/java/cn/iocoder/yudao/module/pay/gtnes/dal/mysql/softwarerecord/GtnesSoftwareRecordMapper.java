@@ -14,7 +14,7 @@ import java.util.List;
 @Mapper
 public interface GtnesSoftwareRecordMapper extends BaseMapperX<GtnesSoftwareRecordDO> {
 
-    /** 按设备指纹集合批量查询（指纹在表中唯一，每指纹至多一条） */
+    /** 按设备指纹集合批量查询（表按 设备指纹+appType 唯一，每指纹每个软件类别至多一条） */
     default List<GtnesSoftwareRecordDO> selectByFingerprints(Collection<String> fingerprints) {
         return selectList(new LambdaQueryWrapperX<GtnesSoftwareRecordDO>()
                 .in(GtnesSoftwareRecordDO::getDeviceFingerprint, fingerprints));
