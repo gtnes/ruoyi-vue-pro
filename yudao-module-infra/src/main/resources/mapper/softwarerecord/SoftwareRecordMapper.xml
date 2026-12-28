@@ -59,4 +59,15 @@
         WHERE app_type = #{appType} AND platform = 3 AND deleted = 0
     </select>
 
+    <!-- 查询国家分布统计：按ip归属地的国家部分（第一个空格前的内容）分组统计条数，appType为空时统计全部软件类别 -->
+    <select id="selectCountryStats" resultType="cn.iocoder.yudao.module.infra.controller.admin.softwarerecord.vo.SoftwareRecordCountryStatsRespVO">
+        SELECT SUBSTRING_INDEX(ip_home_location, ' ', 1) AS country, COUNT(*) AS count
+        FROM infra_gtnes_software_record
+        WHERE deleted = 0
+          AND ip_home_location IS NOT NULL AND ip_home_location != ''
+          <if test="appType != null">AND app_type = #{appType}</if>
+        GROUP BY country
+        ORDER BY count DESC
+    </select>
+
 </mapper>

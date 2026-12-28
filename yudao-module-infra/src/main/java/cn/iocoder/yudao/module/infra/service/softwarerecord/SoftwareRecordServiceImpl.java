@@ -333,4 +333,18 @@ public class SoftwareRecordServiceImpl implements SoftwareRecordService {
         respVO.setMacOSCount(softwareRecordMapper.selectMacOSCount(reqVO.getAppType()));
         return respVO;
     }
+
+    /**
+     * 获取软件使用记录国家分布统计
+     * <p>
+     * 按 IP 归属地的国家部分（第一个空格前的内容）分组统计条数，
+     * appType 为空时统计全部软件类别，结果按数量降序
+     *
+     * @param appType 软件类别，可为空表示全部
+     * @return 国家分布统计列表，按数量降序
+     */
+    @Override
+    public List<SoftwareRecordCountryStatsRespVO> getCountryStats(Integer appType) {
+        return softwareRecordMapper.selectCountryStats(appType);
+    }
 }

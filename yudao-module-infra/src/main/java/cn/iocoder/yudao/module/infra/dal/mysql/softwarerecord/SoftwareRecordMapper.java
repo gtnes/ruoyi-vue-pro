@@ -113,4 +113,20 @@ public interface SoftwareRecordMapper extends BaseMapperX<SoftwareRecordDO> {
      * @return MacOS平台总数
      */
     Long selectMacOSCount(@Param("appType") Integer appType);
+
+    /**
+     * 查询国家分布统计
+     * <p>
+     * 按 IP 归属地的国家部分（第一个空格前的内容）分组统计条数，appType 为空时统计全部软件类别
+     * <p>
+     * SQL: SELECT SUBSTRING_INDEX(ip_home_location, ' ', 1) AS country, COUNT(*) AS count
+     *      FROM infra_gtnes_software_record
+     *      WHERE deleted = 0 AND ip_home_location IS NOT NULL AND ip_home_location != ''
+     *      [AND app_type = #{appType}]
+     *      GROUP BY country ORDER BY count DESC
+     *
+     * @param appType 软件类别，可为空表示全部
+     * @return 国家分布统计列表
+     */
+    List<SoftwareRecordCountryStatsRespVO> selectCountryStats(@Param("appType") Integer appType);
 }

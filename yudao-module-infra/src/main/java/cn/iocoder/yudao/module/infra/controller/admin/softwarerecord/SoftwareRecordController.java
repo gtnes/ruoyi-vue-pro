@@ -124,4 +124,21 @@ public class SoftwareRecordController {
         return success(softwareRecordService.getStatistics(reqVO));
     }
 
+    /**
+     * 获取软件使用记录国家分布统计
+     * <p>
+     * 按 IP 归属地的国家部分（第一个空格前的内容）分组统计条数，
+     * 用于软件地图展示各国设备分布；appType 不传时统计全部软件类别
+     *
+     * @param appType 软件类别，可选
+     * @return 国家分布统计列表，按数量降序
+     */
+    @GetMapping("/country-stats")
+    @Operation(summary = "获取软件使用记录国家分布统计")
+    @PreAuthorize("@ss.hasPermission('infra:software-record:query')")
+    public CommonResult<List<SoftwareRecordCountryStatsRespVO>> getCountryStats(
+            @RequestParam(value = "appType", required = false) Integer appType) {
+        return success(softwareRecordService.getCountryStats(appType));
+    }
+
 }
