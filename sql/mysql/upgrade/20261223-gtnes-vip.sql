@@ -311,7 +311,7 @@ WHERE NOT EXISTS (SELECT 1 FROM `system_menu` WHERE `permission` = 'pay:vip-orde
 -- 4. 支付应用配置提示（请在管理后台「支付管理 -> 应用信息」操作，不要用 demo）
 --    新建/共用应用标识：PaySoftware（与后端 PayProperties.vipPayAppKey 默认值一致）
 --      支付结果的回调地址：https://<你的域名>/admin-api/pay/vip/pay-notify
---      退款结果的回调地址：https://<你的域名>/admin-api/pay/vip/pay-notify
+--      退款结果的回调地址：https://<你的域名>/admin-api/pay/vip/refund-notify
 --    并给该应用配置「微信配置 -> 原生(Native)」的商户号与证书/密钥。
 --    退款闭环：需在支付应用的「退款回调地址」配置
 --      https://<你的域名>/admin-api/pay/vip/refund-notify
