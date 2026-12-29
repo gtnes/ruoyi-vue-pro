@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS `infra_gtnes_vip_order` (
   `valid_days` int NOT NULL DEFAULT -1 COMMENT '有效天数快照；-1 表示长期有效',
   `pay_order_id` bigint NULL DEFAULT NULL COMMENT '支付单编号，对应 pay_order.id；支付状态/支付时间实时关联该表获取',
   `refund_order_id` bigint NULL DEFAULT NULL COMMENT '支付退款单编号，对应 pay_refund.id；非空表示已发起退款，退款时间/金额实时关联该表获取',
+  `activate_time` datetime NULL DEFAULT NULL COMMENT '会员激活时间；NULL 表示尚未激活（会员开通幂等标记，按订单维度原子置位）',
   `expire_time` datetime NULL DEFAULT NULL COMMENT '订单过期时间',
   `creator` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT '' COMMENT '创建者',
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -170,6 +171,27 @@ SET @vip_add_member_remark_sql := IF(
 PREPARE vip_add_member_remark_stmt FROM @vip_add_member_remark_sql;
 EXECUTE vip_add_member_remark_stmt;
 DEALLOCATE PREPARE vip_add_member_remark_stmt;
+
+-- 【2026-12-29 修复】兼容已建表：补齐 activate_time 字段（幂等）
+-- 会员开通幂等标记从"会员记录 pay_order_id 编号比大小"改为"按订单维度原子置位 activate_time"：
+-- 原守卫依赖 pay_order.id 全局单调递增，支付单表数据被清空/回档导致编号回退时，
+-- 新支付会被误判为旧订单回调重放而跳过开通（钱已付、会员未开通）。
+-- 存量行 activate_time 保持 NULL：已支付未激活的订单在下次状态查询/回调时自动补激活（次数叠加逻辑生效）。
+SET @vip_order_activate_time_exists := (
+  SELECT COUNT(1)
+  FROM `information_schema`.`COLUMNS`
+  WHERE `TABLE_SCHEMA` = DATABASE()
+    AND `TABLE_NAME` = 'infra_gtnes_vip_order'
+    AND `COLUMN_NAME` = 'activate_time'
+);
+SET @vip_add_activate_time_sql := IF(
+  @vip_order_activate_time_exists = 0,
+  'ALTER TABLE `infra_gtnes_vip_order` ADD COLUMN `activate_time` datetime NULL DEFAULT NULL COMMENT ''会员激活时间；NULL 表示尚未激活（会员开通幂等标记，按订单维度原子置位）'' AFTER `refund_order_id`',
+  'SELECT 1'
+);
+PREPARE vip_add_activate_time_stmt FROM @vip_add_activate_time_sql;
+EXECUTE vip_add_activate_time_stmt;
+DEALLOCATE PREPARE vip_add_activate_time_stmt;
 
 -- 【已停用 2026-12-28】退款三字段兼容块：会员订单表改造后不再有 refund_price/refund_time 列
 -- （退款时间/金额实时关联 pay_refund 获取），执行此块会导致新旧结构不一致。

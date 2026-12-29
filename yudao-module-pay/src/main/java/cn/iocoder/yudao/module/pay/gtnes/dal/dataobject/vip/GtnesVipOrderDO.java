@@ -65,6 +65,14 @@ public class GtnesVipOrderDO extends TenantBaseDO {
     /** 支付退款单编号，对应 PayRefundDO.id；非空表示已发起退款 */
     private Long refundOrderId;
 
+    /**
+     * 会员激活时间；NULL 表示尚未激活。
+     * 【2026-12-29 修复】会员开通的幂等标记（按订单维度）：激活时原子置位，
+     * 不再依赖 pay_order.id 全局单调递增做幂等判断——支付单表数据被清空/回档
+     * 导致编号回退时，旧守卫会把新支付误判为旧订单回调重放而跳过开通（钱已付、会员未开通）。
+     */
+    private LocalDateTime activateTime;
+
     // 【已停用 2026-12-28】冗余支付状态字段，支付状态/时间统一从 pay_order、pay_refund 实时关联获取
     // 恢复方式：取消注释以下字段，并还原 GtnesVipServiceImpl 中 status/payTime/refundTime/refundPrice 的写回逻辑，
     //          同时在 SQL 脚本中恢复对应列（status/pay_time/refund_time/refund_price/pay_channel）

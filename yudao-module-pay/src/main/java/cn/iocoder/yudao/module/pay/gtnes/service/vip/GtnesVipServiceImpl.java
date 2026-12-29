@@ -641,23 +641,31 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     }
 
     /**
-     * 幂等开通会员（【2026-12-28 改造】原以"本表 status 原子更新 待支付→已支付"作为幂等守卫，
-     * 现改为：该设备+软件的会员记录 payOrderId 大于等于当前支付单编号时视为已开通，幂等返回
-     * （pay_order.id 单调递增，可同时防住旧订单回调延迟重放导致的重复续期）。
-     * 回调与客户端轮询并发触发的场景下，双方读取同一 member 基准计算续期，结果一致，无重复延长风险；
-     * 并发首开时唯一索引(设备+软件)兜底，后到的一方插入失败由通知任务重试后幂等返回）
+     * 幂等开通会员（【2026-12-29 修复】幂等守卫改为"按订单维度的激活标记"）：
+     * 激活前先对本订单原子置位 activate_time（NULL → NOW），置位失败（0 行）说明该订单已激活过，幂等返回。
+     *
+     * 原守卫（已废弃，注释保留）依赖 pay_order.id 全局单调递增做新旧判断——支付单表数据被清空/回档
+     * 导致支付单编号回退时，新支付会被误判为旧订单回调重放而跳过开通（钱已付、会员未开通）：
+     * if (member != null && member.getPayOrderId() != null
+     *         && member.getPayOrderId() >= payOrder.getId()) { return; }
+     *
+     * 按订单标记的幂等同时天然防住旧订单回调延迟重放的二次续期（旧订单 activate_time 已置位）；
+     * 回调与客户端轮询并发触发时，原子 UPDATE 保证仅一方置位成功，双方读取同一 member 基准计算续期，结果一致；
+     * 并发首开时唯一索引(设备+软件)兜底，后到的一方插入失败由通知任务重试后幂等返回。
      */
     private void activateMembership(GtnesVipOrderDO vipOrder, PayOrderDO payOrder) {
+        // 1. 按订单维度抢占激活标记（原子：仅 activate_time 为 NULL 的行可置位）
+        int claimed = orderMapper.update(null, new LambdaUpdateWrapper<GtnesVipOrderDO>()
+                .set(GtnesVipOrderDO::getActivateTime, LocalDateTime.now())
+                .eq(GtnesVipOrderDO::getId, vipOrder.getId())
+                .isNull(GtnesVipOrderDO::getActivateTime));
+        if (claimed == 0) {
+            return; // 该订单已激活过，幂等返回
+        }
         LocalDateTime now = LocalDateTime.now();
         // 会员身份 = 设备指纹 + 软件名称：同一设备不同软件各自开通，互不影响；仅同软件再次购买时续期
         GtnesVipMemberDO member = memberMapper.selectByFingerprintAndApp(
                 vipOrder.getDeviceFingerprint(), vipOrder.getAppName());
-        // 幂等守卫：会员记录的 payOrderId 大于等于当前支付单编号时说明已开通过（含旧订单回调延迟重放的场景，
-        // pay_order.id 单调递增，旧单编号必然更小），直接返回，避免旧订单通知二次续期
-        if (member != null && member.getPayOrderId() != null
-                && member.getPayOrderId() >= payOrder.getId()) {
-            return;
-        }
         LocalDateTime baseTime = member != null && member.getExpireTime() != null
                 && member.getExpireTime().isAfter(now) ? member.getExpireTime() : now;
         int validDays = vipOrder.getValidDays() == null || vipOrder.getValidDays() < 0
