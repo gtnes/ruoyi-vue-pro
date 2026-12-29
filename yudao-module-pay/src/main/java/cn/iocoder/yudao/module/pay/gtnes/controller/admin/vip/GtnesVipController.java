@@ -72,6 +72,13 @@ public class GtnesVipController {
         return success(vipService.createOrder(reqVO, ServletUtils.getClientIP(request)));
     }
 
+    @GetMapping("/pay-channels")
+    @Operation(summary = "获得会员支付应用当前启用的支付渠道编码列表（客户端据此展示支付方式）")
+    @PermitAll
+    public CommonResult<List<String>> getPayChannels() {
+        return success(vipService.getEnabledPayChannelCodes());
+    }
+
     @GetMapping("/order/status")
     @Operation(summary = "查询会员订单支付状态（主动同步）")
     @PermitAll

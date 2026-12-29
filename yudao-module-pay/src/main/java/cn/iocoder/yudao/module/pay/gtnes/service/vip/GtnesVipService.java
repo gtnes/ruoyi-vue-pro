@@ -60,6 +60,9 @@ public interface GtnesVipService {
     /** 创建会员订单并返回扫码支付内容 */
     GtnesVipVO.OrderCreateResp createOrder(@Valid GtnesVipVO.OrderCreateReq reqVO, String userIp);
 
+    /** 桌面端：查询会员支付应用当前启用的支付渠道编码列表（客户端据此展示支付方式） */
+    List<String> getEnabledPayChannelCodes();
+
     /** 主动同步并查询订单支付状态 */
     GtnesVipVO.OrderStatusResp getOrderStatus(String merchantOrderId, Long payOrderId);
 

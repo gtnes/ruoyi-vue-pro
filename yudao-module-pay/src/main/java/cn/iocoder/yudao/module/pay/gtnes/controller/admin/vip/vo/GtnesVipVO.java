@@ -281,7 +281,7 @@ public class GtnesVipVO {
         private Integer addCount;
     }
 
-    @Schema(description = "管理后台会员管理请求（总次数/已用次数/备注，未传字段不修改）")
+    @Schema(description = "管理后台会员管理请求（总次数/已用次数/到期时间/备注，未传字段不修改）")
     @Data
     public static class MemberManageReq {
         @Schema(description = "会员编号", requiredMode = Schema.RequiredMode.REQUIRED)
@@ -293,6 +293,10 @@ public class GtnesVipVO {
         @Schema(description = "已用次数")
         @Min(value = 0, message = "已用次数不能为负数")
         private Integer usedQuota;
+        @Schema(description = "到期时间（epoch 毫秒）；不传不修改，传 expireTimeCleared=true 时忽略此字段")
+        private LocalDateTime expireTime;
+        @Schema(description = "是否清空到期时间（true = 恢复为长期有效）")
+        private Boolean expireTimeCleared;
         @Schema(description = "备注（仅管理后台可见）")
         private String remark;
     }

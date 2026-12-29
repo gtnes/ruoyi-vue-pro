@@ -7,9 +7,14 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import cn.iocoder.yudao.module.pay.api.notify.dto.PayOrderNotifyReqDTO;
 import cn.iocoder.yudao.module.pay.api.order.PayOrderApi;
 import cn.iocoder.yudao.module.pay.api.order.dto.PayOrderCreateReqDTO;
+import cn.iocoder.yudao.module.pay.dal.dataobject.app.PayAppDO;
+import cn.iocoder.yudao.module.pay.dal.dataobject.channel.PayChannelDO;
+import cn.iocoder.yudao.module.pay.service.app.PayAppService;
+import cn.iocoder.yudao.module.pay.service.channel.PayChannelService;
 import cn.iocoder.yudao.module.pay.api.notify.dto.PayRefundNotifyReqDTO;
 import cn.iocoder.yudao.module.pay.api.refund.PayRefundApi;
 import cn.iocoder.yudao.module.pay.api.refund.dto.PayRefundCreateReqDTO;
@@ -95,6 +100,11 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     private PayOrderService payOrderService;
     @Resource
     private PayProperties payProperties;
+    /** 支付应用/渠道服务：查询会员支付应用当前启用的渠道，供客户端按配置展示支付方式 */
+    @Resource
+    private PayAppService payAppService;
+    @Resource
+    private PayChannelService payChannelService;
 
     @Override
     public List<GtnesVipPackageDO> getEnabledPackages(String category) {
@@ -257,7 +267,7 @@ public class GtnesVipServiceImpl implements GtnesVipService {
         if (member == null) {
             throw exception(GtnesVipErrorCodeConstants.VIP_ORDER_NOT_FOUND);
         }
-        // 仅更新传入的字段；总次数/已用次数发生变化时递增版本号，客户端下次同步以云端为准覆盖本地计数
+        // 仅更新传入的字段；总次数/已用次数/到期时间发生变化时递增版本号，客户端下次同步以云端为准覆盖本地计数
         GtnesVipMemberDO update = new GtnesVipMemberDO();
         update.setId(member.getId());
         boolean quotaChanged = false;
@@ -269,6 +279,17 @@ public class GtnesVipServiceImpl implements GtnesVipService {
             update.setUsedQuota(reqVO.getUsedQuota());
             quotaChanged = quotaChanged || !Objects.equals(member.getUsedQuota(), reqVO.getUsedQuota());
         }
+        // 到期时间：MyBatis-Plus updateById 不更新 null 字段，清空（长期有效）需通过 UpdateWrapper 显式 set null
+        boolean expireCleared = Boolean.TRUE.equals(reqVO.getExpireTimeCleared());
+        if (reqVO.getExpireTime() != null) {
+            update.setExpireTime(reqVO.getExpireTime());
+            quotaChanged = quotaChanged || !Objects.equals(member.getExpireTime(), reqVO.getExpireTime());
+        } else if (expireCleared && member.getExpireTime() != null) {
+            memberMapper.update(null, new LambdaUpdateWrapper<GtnesVipMemberDO>()
+                    .eq(GtnesVipMemberDO::getId, member.getId())
+                    .set(GtnesVipMemberDO::getExpireTime, null));
+            quotaChanged = true;
+        }
         if (reqVO.getRemark() != null) {
             update.setRemark(reqVO.getRemark());
         }
@@ -276,10 +297,12 @@ public class GtnesVipServiceImpl implements GtnesVipService {
             update.setQuotaVersion((member.getQuotaVersion() == null ? 0 : member.getQuotaVersion()) + 1);
         }
         memberMapper.updateById(update);
-        log.info("[manageMember][会员({}) 设备({}) 软件({}) 总次数({}->{}) 已用次数({}->{}) 备注({})]",
+        log.info("[manageMember][会员({}) 设备({}) 软件({}) 总次数({}->{}) 已用次数({}->{}) 到期时间({}->{}) 备注({})]",
                 member.getId(), member.getDeviceFingerprint(), member.getAppName(),
                 member.getTotalQuota(), update.getTotalQuota(),
-                member.getUsedQuota(), update.getUsedQuota(), update.getRemark());
+                member.getUsedQuota(), update.getUsedQuota(),
+                expireCleared ? "长期有效" : member.getExpireTime(),
+                expireCleared ? "长期有效" : update.getExpireTime(), update.getRemark());
     }
 
     @Override
@@ -544,6 +567,20 @@ public class GtnesVipServiceImpl implements GtnesVipService {
     }
 
     @Override
+    public List<String> getEnabledPayChannelCodes() {
+        // 以会员支付应用（payProperties.vipPayAppKey，下单用的同一个应用）实际启用的渠道为准，
+        // 客户端据此展示支付方式，未配置的渠道（如支付宝）不再展示
+        PayAppDO app = payAppService.validatePayApp(payProperties.getVipPayAppKey());
+        List<String> codes = new java.util.ArrayList<>();
+        for (PayChannelDO channel : payChannelService.getEnableChannelList(app.getId())) {
+            if (channel.getCode() != null && !codes.contains(channel.getCode())) {
+                codes.add(channel.getCode());
+            }
+        }
+        return codes;
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public GtnesVipVO.OrderStatusResp getOrderStatus(String merchantOrderId, Long payOrderId) {
         GtnesVipOrderDO vipOrder = orderMapper.selectByMerchantOrderId(merchantOrderId);
@@ -625,16 +662,34 @@ public class GtnesVipServiceImpl implements GtnesVipService {
                 && member.getExpireTime().isAfter(now) ? member.getExpireTime() : now;
         int validDays = vipOrder.getValidDays() == null || vipOrder.getValidDays() < 0
                 ? LONG_TERM_VALID_DAYS : vipOrder.getValidDays();
+        // 【2026-12-28 改】次数叠加：再次购买时总次数在原有基础上累加新套餐次数，已用次数保留不清零
+        // （原逻辑为 .totalQuota(新套餐次数) + .usedQuota(0) 的重置方式，且客户端上报"只增不减"会导致重置被回写，
+        //  恢复方式：将下方 newTotal 计算改回直接取新套餐次数，并在 builder 中固定 usedQuota(0)）
+        // 任一方为不限次(-1)时结果仍为不限次；新记录（首开）无旧次数，直接取新套餐次数
+        int newTotal = vipOrder.getQuota() == null ? -1 : vipOrder.getQuota();
+        if (member != null) {
+            Integer oldTotal = member.getTotalQuota();
+            if (oldTotal == null || oldTotal == -1 || newTotal == -1) {
+                newTotal = -1;
+            } else {
+                newTotal = oldTotal + newTotal;
+            }
+        }
         GtnesVipMemberDO memberDO = GtnesVipMemberDO.builder()
                 .deviceFingerprint(vipOrder.getDeviceFingerprint())
                 .appName(vipOrder.getAppName())
                 .appType(vipOrder.getAppType())
                 .packageId(vipOrder.getPackageId())
                 .packageName(vipOrder.getPackageName())
-                .totalQuota(vipOrder.getQuota() == null ? -1 : vipOrder.getQuota())
-                .usedQuota(0)
+                .totalQuota(newTotal)
+                // 首开从 0 开始；续期保留旧已用次数（写入原值，等效于不修改）
+                .usedQuota(member == null ? 0
+                        : (member.getUsedQuota() == null ? 0 : member.getUsedQuota()))
                 .expireTime(baseTime.plusDays(validDays))
                 .payOrderId(payOrder.getId())
+                // 续期时总次数发生变化，递增版本号让客户端下次同步以云端总次数为准
+                .quotaVersion(member == null ? null
+                        : (member.getQuotaVersion() == null ? 1 : member.getQuotaVersion() + 1))
                 .build();
         if (member == null) {
             // 该设备 + 该软件首笔订单：新建独立会员记录
@@ -644,8 +699,9 @@ public class GtnesVipServiceImpl implements GtnesVipService {
             memberDO.setId(member.getId());
             memberMapper.updateById(memberDO);
         }
-        log.info("[activateMembership][设备({}) 软件({}) 开通套餐({}) 到期时间({})]",
-                vipOrder.getDeviceFingerprint(), vipOrder.getAppName(), vipOrder.getPackageName(), memberDO.getExpireTime());
+        log.info("[activateMembership][设备({}) 软件({}) 开通套餐({}) 总次数({}) 已用次数({}) 到期时间({})]",
+                vipOrder.getDeviceFingerprint(), vipOrder.getAppName(), vipOrder.getPackageName(),
+                memberDO.getTotalQuota(), memberDO.getUsedQuota(), memberDO.getExpireTime());
     }
 
 }
